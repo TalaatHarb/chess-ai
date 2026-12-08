@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import net.talaatharb.chess.core.Board;
+import net.talaatharb.chess.core.Move;
 import net.talaatharb.chess.core.MoveList;
 import net.talaatharb.chess.core.Piece;
 import net.talaatharb.chess.core.San;
@@ -23,6 +24,7 @@ public final class Search {
     private final SearchConfig config;
     private final Evaluator evaluator;
     private final TranspositionTable tt;
+    private final QuietMoveHeuristics quietOrdering;
     private final MoveList[] lists = new MoveList[MAX_PLY + 2];
     private final int[][] pv = new int[MAX_PLY + 2][MAX_PLY + 2];
     private final int[] pvLength = new int[MAX_PLY + 2];
@@ -39,6 +41,14 @@ public final class Search {
     private long leafEvaluations;
     private long betaCutoffs;
     private long firstMoveCutoffs;
+    private long quietCutoffs;
+    private long killerCutoffs;
+    private long historyCutoffs;
+    private long scoutSearches;
+    private long pvsResearches;
+    private long aspirationFailLows;
+    private long aspirationFailHighs;
+    private final List<SearchResult.WindowAttempt> windows = new ArrayList<>();
     private long repetitionDraws;
     private long fiftyMoveDraws;
     private int selectiveDepth;
@@ -50,6 +60,7 @@ public final class Search {
         this.config = config;
         this.evaluator = evaluator;
         this.tt = tt;
+        quietOrdering = new QuietMoveHeuristics(config.killerMoves(), config.historyHeuristic());
         for (int i = 0; i < lists.length; i++) {
             lists[i] = new MoveList();
         }
@@ -81,7 +92,7 @@ public final class Search {
         int previousBest = 0;
         for (int depth = firstDepth; depth <= config.depth(); depth++) {
             abortAllowed = depth > firstDepth;
-            RootOutcome outcome = searchRoot(rootMoves, depth, previousBest);
+            RootOutcome outcome = searchIteration(rootMoves, depth, previousBest, result.score);
             if (aborted) {
                 break;
             }
@@ -119,6 +130,16 @@ public final class Search {
         result.leafEvaluations = leafEvaluations;
         result.betaCutoffs = betaCutoffs;
         result.firstMoveCutoffs = firstMoveCutoffs;
+        result.quietCutoffs = quietCutoffs;
+        result.killerCutoffs = killerCutoffs;
+        result.historyCutoffs = historyCutoffs;
+        result.scoutSearches = scoutSearches;
+        result.pvsResearches = pvsResearches;
+        result.aspirationFailLows = aspirationFailLows;
+        result.aspirationFailHighs = aspirationFailHighs;
+        result.windows = List.copyOf(windows);
+        result.killers = quietOrdering.killerSnapshot();
+        result.history = quietOrdering.historySnapshot();
         result.repetitionDraws = repetitionDraws;
         result.fiftyMoveDraws = fiftyMoveDraws;
         result.selectiveDepth = selectiveDepth;
@@ -132,18 +153,47 @@ public final class Search {
         return result;
     }
 
-    private RootOutcome searchRoot(MoveList moves, int depth, int previousBest) {
+    private RootOutcome searchIteration(MoveList moves, int depth, int previousBest, int previousScore) {
+        boolean aspire = config.aspirationWindows() && config.iterativeDeepening() && depth > 1
+                && config.algorithm() == SearchConfig.Algorithm.ALPHA_BETA && !config.exactRootScores()
+                && !SearchResult.isMate(previousScore);
+        int width = aspire ? config.aspirationWindow() : INF;
+        int candidate = previousBest;
+        while (true) {
+            int alpha = width == INF ? -INF : Math.max(-INF, previousScore - width);
+            int beta = width == INF ? INF : Math.min(INF, previousScore + width);
+            long before = nodes;
+            RootOutcome outcome = searchRoot(moves, depth, candidate, alpha, beta);
+            windows.add(new SearchResult.WindowAttempt(depth, alpha, beta, outcome.score, nodes - before, aborted));
+            if (aborted || !aspire || (outcome.score > alpha && outcome.score < beta)) {
+                return outcome;
+            }
+            if (outcome.score <= alpha) {
+                aspirationFailLows++;
+            } else {
+                aspirationFailHighs++;
+            }
+            if (stopRequested.getAsBoolean() || (abortAllowed && System.nanoTime() >= deadline)) {
+                aborted = true;
+                return outcome;
+            }
+            width = Math.min(INF, width * 2);
+            candidate = outcome.bestMove;
+        }
+    }
+
+    private RootOutcome searchRoot(MoveList moves, int depth, int previousBest, int initialAlpha, int beta) {
         for (int i = 0; i < moves.size(); i++) {
             int move = moves.get(i);
             moves.setScore(i, config.hashMoveFirst() && move == previousBest ? 1_000_000
-                    : MoveOrdering.score(board, move, config.ordering()));
+                    : quietOrdering.score(board, move, config.ordering(), 0));
         }
         for (int i = 0; i < moves.size(); i++) {
             moves.pickBest(i);
         }
         SearchResult.TreeNode tree = config.treePlies() > 0 ? new SearchResult.TreeNode("Root") : null;
         List<SearchResult.RootMove> scores = new ArrayList<>();
-        int alpha = -INF;
+        int alpha = initialAlpha;
         int best = -INF;
         int bestMove = 0;
         SearchResult.TreeNode bestChild = null;
@@ -153,6 +203,7 @@ public final class Search {
             String san = San.of(board, move);
             SearchResult.TreeNode child = tree == null ? null : tree.child(san);
             long before = nodes;
+            int moveAlpha = config.exactRootScores() ? -INF : alpha;
             board.makeMove(move);
             evaluator.afterMake(board);
             int score = switch (config.algorithm()) {
@@ -161,15 +212,16 @@ public final class Search {
                     yield rootSide == Piece.WHITE ? white : -white;
                 }
                 case NEGAMAX -> -negamax(depth - 1, 1, child);
-                case ALPHA_BETA -> -alphaBeta(depth - 1, -INF, config.exactRootScores() ? INF : -alpha, 1, child);
+                case ALPHA_BETA -> searchChild(depth - 1, moveAlpha, beta, 1, child,
+                        i > 0 && !config.exactRootScores());
             };
             board.unmakeMove();
             evaluator.afterUnmake();
             if (aborted) {
                 break;
             }
-            boolean exact = config.algorithm() != SearchConfig.Algorithm.ALPHA_BETA || i == 0 || score > alpha
-                    || config.exactRootScores();
+            boolean exact = config.algorithm() != SearchConfig.Algorithm.ALPHA_BETA || config.exactRootScores()
+                    || (score > moveAlpha && score < beta);
             scores.add(new SearchResult.RootMove(move, san, score, exact, nodes - before));
             if (child != null) {
                 child.whiteScore = rootSide == Piece.WHITE ? score : -score;
@@ -184,11 +236,33 @@ public final class Search {
             if (score > alpha) {
                 alpha = score;
             }
+            if (config.algorithm() == SearchConfig.Algorithm.ALPHA_BETA && alpha >= beta) {
+                if (child != null) child.cutoff = true;
+                break;
+            }
         }
         if (bestChild != null) {
             bestChild.best = true;
         }
         return new RootOutcome(bestMove, best, scores, tree);
+    }
+
+    private int searchChild(int depth, int alpha, int beta, int ply, SearchResult.TreeNode node, boolean scout) {
+        if (config.principalVariationSearch() && scout && beta - alpha > 1) {
+            scoutSearches++;
+            int score = -alphaBeta(depth, -alpha - 1, -alpha, ply, node);
+            if (aborted || score <= alpha || score >= beta) {
+                return score;
+            }
+            pvsResearches++;
+            if (node != null) {
+                node.children.clear();
+                node.kind = SearchResult.TreeNode.Kind.SEARCHED;
+                node.best = false;
+                node.cutoff = false;
+            }
+        }
+        return -alphaBeta(depth, -beta, -alpha, ply, node);
     }
 
     /** Textbook minimax: white maximizes, black minimizes, scores always from white's view. */
@@ -355,7 +429,7 @@ public final class Search {
         for (int i = 0; i < moves.size(); i++) {
             int move = moves.get(i);
             moves.setScore(i, config.hashMoveFirst() && move == hashMove && hashMove != 0 ? 1_000_000
-                    : MoveOrdering.score(board, move, config.ordering()));
+                    : quietOrdering.score(board, move, config.ordering(), ply));
         }
         int originalAlpha = alpha;
         int best = -INF;
@@ -376,7 +450,7 @@ public final class Search {
             evaluator.afterMake(board);
             SearchResult.TreeNode child = recording ? node.child(san) : null;
             long before = nodes;
-            int score = -alphaBeta(depth - 1, -beta, -alpha, ply + 1, child);
+            int score = searchChild(depth - 1, alpha, beta, ply + 1, child, legal > 1);
             board.unmakeMove();
             evaluator.afterUnmake();
             if (aborted) return 0;
@@ -394,6 +468,12 @@ public final class Search {
                     if (alpha >= beta) {
                         betaCutoffs++;
                         if (legal == 1) firstMoveCutoffs++;
+                        if (!Move.isTactical(move)) {
+                            quietCutoffs++;
+                            if (quietOrdering.isKiller(ply, move)) killerCutoffs++;
+                            if (quietOrdering.historyScore(board.sideToMove(), move) > 0) historyCutoffs++;
+                            quietOrdering.recordCutoff(board.sideToMove(), move, depth, ply);
+                        }
                         if (child != null) child.cutoff = true;
                         if (recording) addPruned(node, moves, i + 1);
                         break;

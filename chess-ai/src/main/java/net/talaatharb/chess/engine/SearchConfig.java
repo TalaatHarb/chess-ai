@@ -43,6 +43,11 @@ public final class SearchConfig {
     private boolean hashMoveFirst = true;
     private int treePlies;
     private boolean exactRootScores;
+    private boolean killerMoves;
+    private boolean historyHeuristic;
+    private boolean principalVariationSearch;
+    private boolean aspirationWindows;
+    private int aspirationWindow = 25;
 
     public Algorithm algorithm() {
         return algorithm;
@@ -147,6 +152,54 @@ public final class SearchConfig {
 
     public SearchConfig exactRootScores(boolean value) {
         exactRootScores = value;
+        return this;
+    }
+
+    public boolean killerMoves() {
+        return killerMoves;
+    }
+
+    public SearchConfig killerMoves(boolean value) {
+        killerMoves = value;
+        return this;
+    }
+
+    /** Orders quiet moves by depth-weighted cutoff history, not game repetition history. */
+    public boolean historyHeuristic() {
+        return historyHeuristic;
+    }
+
+    public SearchConfig historyHeuristic(boolean value) {
+        historyHeuristic = value;
+        return this;
+    }
+
+    public boolean principalVariationSearch() {
+        return principalVariationSearch;
+    }
+
+    public SearchConfig principalVariationSearch(boolean value) {
+        principalVariationSearch = value;
+        return this;
+    }
+
+    public boolean aspirationWindows() {
+        return aspirationWindows;
+    }
+
+    public SearchConfig aspirationWindows(boolean value) {
+        aspirationWindows = value;
+        return this;
+    }
+
+    /** Initial half-width in centipawns around the preceding completed iteration's score. */
+    public int aspirationWindow() {
+        return aspirationWindow;
+    }
+
+    public SearchConfig aspirationWindow(int value) {
+        if (value < 1 || value > 10_000) throw new IllegalArgumentException("Aspiration window must be 1..10000 cp");
+        aspirationWindow = value;
         return this;
     }
 }

@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.Callable;
 import javafx.scene.image.PixelReader;
 import javafx.scene.image.WritableImage;
@@ -34,7 +35,7 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 @EnabledIfSystemProperty(named = "javafx.smoke", matches = "true")
 class ChessAiSmokeTest {
     private static final String[] PREFIXES = {"random", "material", "ordering", "pst", "minimax", "alphabeta",
-            "iterative", "quiescence", "tt", "draws", "tapered", "nnue"};
+            "iterative", "quiescence", "heuristics", "pvs", "tt", "draws", "tapered", "nnue"};
 
     @Test
     void everyTabAnalyzesAndPlays() throws Exception {
@@ -91,6 +92,8 @@ class ChessAiSmokeTest {
             }
             playAgainstEngine(view.get());
             reviewGame(view.get());
+            heuristicOrdering(view.get());
+            pvsAndAspiration(view.get());
             drawAwareness(view.get());
             assertNull(uncaught.get(), () -> "Uncaught JavaFX error: " + uncaught.get());
         } finally {
@@ -127,7 +130,7 @@ class ChessAiSmokeTest {
     }
 
     private static void playAgainstEngine(MainView view) throws Exception {
-        int index = 3;
+        int index = List.of(PREFIXES).indexOf("pst");
         ChessBoardPane board = fx(() -> {
             view.tabs().getSelectionModel().select(index);
             ChessBoardPane pane = view.panes().get(index).board();
@@ -152,7 +155,7 @@ class ChessAiSmokeTest {
     }
 
     private static void drawAwareness(MainView view) throws Exception {
-        int index = 9;
+        int index = List.of(PREFIXES).indexOf("draws");
         fx(() -> {
             view.tabs().getSelectionModel().select(index);
             Node content = content(view, index);
@@ -175,7 +178,7 @@ class ChessAiSmokeTest {
     }
 
     private static void reviewGame(MainView view) throws Exception {
-        int index = 3;
+        int index = List.of(PREFIXES).indexOf("pst");
         String fen = "7k/8/8/8/8/8/8/2Q3K1 w - - 0 1";
         String[] line = {"c1d1", "h8g8", "d1c1", "g8h8", "c1d1", "h8g8", "d1c1", "g8h8"};
         ChessBoardPane pane = fx(() -> {
@@ -280,8 +283,78 @@ class ChessAiSmokeTest {
         });
     }
 
+    private static void heuristicOrdering(MainView view) throws Exception {
+        int index = List.of(PREFIXES).indexOf("heuristics");
+        fx(() -> {
+            view.tabs().getSelectionModel().select(index);
+            ((Button) content(view, index).lookup("#heuristics-example")).fire();
+            ((Button) content(view, index).lookup("#heuristics-analyze")).fire();
+            return null;
+        });
+        awaitIdle(view, index, "heuristics");
+        fx(() -> {
+            @SuppressWarnings("unchecked")
+            TableView<List<String>> comparison =
+                    (TableView<List<String>>) content(view, index).lookup("#heuristics-comparison");
+            assertEquals(4, comparison.getItems().size());
+            assertTrue(comparison.getItems().stream().allMatch(row -> row.getLast().equals("yes")),
+                    "All quiet-move ordering variants must agree on the score");
+            assertFalse(((TableView<?>) content(view, index).lookup("#heuristics-killers")).getItems().isEmpty());
+            assertFalse(((TableView<?>) content(view, index).lookup("#heuristics-history")).getItems().isEmpty());
+            saveScreenshot(view.snapshot(null, null), "09-heuristics.png");
+            ((Button) content(view, index).lookup("#heuristics-new-black")).fire();
+            return null;
+        });
+        awaitIdle(view, index, "heuristics");
+        fx(() -> {
+            ChessBoardPane board = view.panes().get(index).board();
+            assertEquals(1, board.sanMoves().size(), "Heuristic engine must open as White");
+            assertEquals(1, board.position().sideToMove());
+            return null;
+        });
+    }
+
     private static Node content(MainView view, int index) {
         return view.tabs().getTabs().get(index).getContent();
+    }
+
+    private static void pvsAndAspiration(MainView view) throws Exception {
+        int index = List.of(PREFIXES).indexOf("pvs");
+        fx(() -> {
+            view.tabs().getSelectionModel().select(index);
+            ((Button) content(view, index).lookup("#pvs-example")).fire();
+            ((Button) content(view, index).lookup("#pvs-analyze")).fire();
+            return null;
+        });
+        awaitIdle(view, index, "pvs");
+        fx(() -> {
+            @SuppressWarnings("unchecked")
+            TableView<List<String>> comparison =
+                    (TableView<List<String>>) content(view, index).lookup("#pvs-comparison");
+            assertEquals(4, comparison.getItems().size());
+            assertTrue(comparison.getItems().stream().allMatch(row -> row.getLast().equals("yes")));
+            @SuppressWarnings("unchecked")
+            TableView<List<String>> windows = (TableView<List<String>>) content(view, index).lookup("#pvs-windows");
+            assertTrue(windows.getItems().stream().anyMatch(row -> row.get(4).equals("fail-low")));
+            assertTrue(windows.getItems().stream().anyMatch(row -> row.get(4).equals("fail-high")));
+            assertEquals("exact", windows.getItems().getLast().get(4));
+            assertEquals("4", windows.getItems().getLast().getFirst());
+            saveScreenshot(view.snapshot(null, null), "10-pvs.png");
+            ((Button) content(view, index).lookup("#pvs-new-black")).fire();
+            return null;
+        });
+        awaitIdle(view, index, "pvs");
+        fx(() -> {
+            ChessBoardPane board = view.panes().get(index).board();
+            assertEquals(1, board.sanMoves().size(), "PVS engine must open as White");
+            board.canvas().simulateMove(Move.parseSquare("e7"), Move.parseSquare("e5"));
+            return null;
+        });
+        awaitIdle(view, index, "pvs");
+        fx(() -> {
+            assertEquals(3, view.panes().get(index).board().sanMoves().size(), "PVS engine must reply to Black");
+            return null;
+        });
     }
 
     private static void awaitIdle(MainView view, int index, String prefix) throws Exception {

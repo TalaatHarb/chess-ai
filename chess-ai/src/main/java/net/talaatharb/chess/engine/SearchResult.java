@@ -11,6 +11,12 @@ public final class SearchResult {
     public record Iteration(int depth, int score, int bestMove, String bestSan, long nodes, long timeMs,
             int selectiveDepth, String pv) {}
 
+    public record KillerMoves(int ply, int first, int second) {}
+
+    public record HistoryMove(int color, int from, int to, int score) {}
+
+    public record WindowAttempt(int depth, int alpha, int beta, int score, long nodes, boolean aborted) {}
+
     /** Recorded node of the first plies of the tree; {@code whiteScore} is from white's view. */
     public static final class TreeNode {
         public enum Kind { SEARCHED, PRUNED, TT_CUTOFF, DRAW }
@@ -44,6 +50,13 @@ public final class SearchResult {
     public long leafEvaluations;
     public long betaCutoffs;
     public long firstMoveCutoffs;
+    public long quietCutoffs;
+    public long killerCutoffs;
+    public long historyCutoffs;
+    public long scoutSearches;
+    public long pvsResearches;
+    public long aspirationFailLows;
+    public long aspirationFailHighs;
     public long repetitionDraws;
     public long fiftyMoveDraws;
     public long timeMs;
@@ -54,6 +67,9 @@ public final class SearchResult {
     public List<Iteration> iterations = new ArrayList<>();
     public TreeNode tree;
     public TranspositionTable.Stats tt;
+    public List<KillerMoves> killers = List.of();
+    public List<HistoryMove> history = List.of();
+    public List<WindowAttempt> windows = List.of();
 
     public double firstMoveCutoffRate() {
         return betaCutoffs == 0 ? 0 : (double) firstMoveCutoffs / betaCutoffs;

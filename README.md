@@ -1,6 +1,6 @@
 # Chess AI Explorer
 
-A JavaFX desktop laboratory for learning how chess engines think. Twelve vertical
+A JavaFX desktop laboratory for learning how chess engines think. Fourteen vertical
 tabs progress from a random mover to a small NNUE-style neural network. Every tab
 puts a **playable board on the left**: play White or Black against that technique.
 On the right are the engine's **configuration and visualizations of its thinking**.
@@ -17,10 +17,12 @@ chess libraries.
 | 6 | Moderate | Alpha-beta pruning | Same result as negamax with pruned branches | Negamax vs alpha-beta nodes per depth, cutoff statistics, pruned tree |
 | 7 | Moderate | Iterative deepening | Depth 1, 2, 3... under a time budget, PV move first | Live per-iteration table, best move/score/time per depth |
 | 8 | Moderate | Quiescence search | Captures searched past the horizon with stand-pat | Horizon-effect preset, with/without comparison, quiescence nodes |
-| 9 | Hard | Transposition table | Zobrist hashing, EXACT/LOWER/UPPER bounds, depth-preferred replacement, collision detection | Zobrist key breakdown, hits/cutoffs/collisions, bound pie, fill bar |
-| 10 | Hard | Draws & repetition | Game history plus halfmove clock: threefold repetition and fifty-move rule inside the search, never mixed with cached TT scores | Repetition and fifty-move presets, history table, fifty-move progress, exact root scores |
-| 11 | Hard | Tapered evaluation | Middlegame/endgame blend by phase, with king safety, pawn structure and mobility | Phase bar, MG/EG/tapered term chart, tunable weights |
-| 12 | Hard | Neural network (NNUE) | 768 sparse inputs, incremental accumulator, clipped ReLU; trained by distilling the tapered evaluator on self-play positions | Live training loss, prediction scatter, neuron weight heatmaps, activations |
+| 9 | Hard | Killer moves & history | Two quiet refutations per search ply plus bounded, depth-weighted, side-specific move history | Four-way node/cutoff comparison, learned killer and history tables, middlegame preset |
+| 10 | Hard | PVS & aspiration windows | Scout later moves, re-search improvements, and widen failed root windows around the previous iteration's score | Four-way strategy comparison, scout/re-search counters, fail-low/high window attempts |
+| 11 | Hard | Transposition table | Zobrist hashing, EXACT/LOWER/UPPER bounds, depth-preferred replacement, collision detection | Zobrist key breakdown, hits/cutoffs/collisions, bound pie, fill bar |
+| 12 | Hard | Draws & repetition | Game history plus halfmove clock: threefold repetition and fifty-move rule inside the search, never mixed with cached TT scores | Repetition and fifty-move presets, history table, fifty-move progress, exact root scores |
+| 13 | Hard | Tapered evaluation | Middlegame/endgame blend by phase, with king safety, pawn structure and mobility | Phase bar, MG/EG/tapered term chart, tunable weights |
+| 14 | Hard | Neural network (NNUE) | 768 sparse inputs, incremental accumulator, clipped ReLU; trained by distilling the tapered evaluator on self-play positions | Live training loss, prediction scatter, neuron weight heatmaps, activations |
 
 ## Run
 
@@ -51,6 +53,25 @@ On Linux/macOS, use `mvn -f chess-ai/pom.xml javafx:run`.
   visualizations without moving. Arrows show the best move and principal variation.
 - Engines run on a background thread, so the UI stays responsive.
 
+The **Killer moves & history** tab compares MVV-LVA alone, killers alone, history
+alone and both on the same PST alpha-beta search. Try the middlegame preset and
+toggle iterative deepening: learned priorities carry across iterations, but reset
+for each new search. Only legal quiet beta-cutoff moves train the tables; captures
+and promotions stay ahead of killers and history-ranked quiet moves. This does not
+change evaluation or search depth, and node savings are position-dependent.
+These heuristics are opt-in through `SearchConfig.killerMoves` and
+`SearchConfig.historyHeuristic`; existing tabs keep their original behavior.
+Move-ordering history is distinct from repetition/game history.
+
+The **PVS & aspiration windows** tab compares plain alpha-beta, PVS alone,
+aspiration alone and both with the same evaluator and ordering. The narrow-window
+example uses a one-centipawn initial half-width to expose fail-low and fail-high
+retries. Failed attempts are bounds, not completed iterations; their work counts
+toward the node totals. `SearchConfig.principalVariationSearch` and
+`SearchConfig.aspirationWindows` are opt-in. Aspiration requires iterative
+deepening and skips the first depth and mate-score predictions. Exact-root-score
+mode bypasses aspiration and root scouts, while still allowing internal PVS.
+
 ## Screenshots
 
 ### Easy
@@ -69,10 +90,12 @@ On Linux/macOS, use `mvn -f chess-ai/pom.xml javafx:run`.
 
 ### Hard
 
-![Transposition table](img/09-tt.png)
-![Draws and repetition](img/10-draws.png)
-![Tapered evaluation](img/11-tapered.png)
-![Neural network evaluation](img/12-nnue.png)
+![Killer moves and history](img/09-heuristics.png)
+![PVS and aspiration windows](img/10-pvs.png)
+![Transposition table](img/11-tt.png)
+![Draws and repetition](img/12-draws.png)
+![Tapered evaluation](img/13-tapered.png)
+![Neural network evaluation](img/14-nnue.png)
 
 ## Build and verify
 
@@ -109,6 +132,10 @@ Unit tests cover the rules and engines:
   Zobrist consistency
 - negamax/minimax/alpha-beta equivalence, MVV-LVA cutoffs, quiescence and the
   horizon effect
+- killer/history ordering equivalence, quiet-only training, per-ply killer
+  replacement, bounded side-specific history and fresh per-search tables
+- PVS/aspiration score equivalence, legal principal variations, widening on both
+  window bounds, exact-root mode, cancellation, TT/quiescence/draw/mate interactions
 - transposition tables, repetition and fifty-move draws
 - evaluator symmetry, tapered interpolation, NNUE incremental updates and training
 
@@ -134,7 +161,7 @@ chess-ai/
   src/main/java/net/talaatharb/chess/
     core/                    # Board, moves, legal move generation, FEN/SAN/UCI, Zobrist, draws
     engine/                  # Evaluators, search (minimax..quiescence), TT, tapered eval, NNUE
-    ui/                      # ChessBoardPane (reusable playable board), TechniquePane, 12 tabs
+    ui/                      # ChessBoardPane (reusable playable board), TechniquePane, 14 tabs
     ChessAiLauncher.java
   src/test/java/net/talaatharb/chess/
     core/                    # Perft and rules
@@ -184,6 +211,10 @@ A tag such as `v0.1.0` builds all platforms before publishing a GitHub release;
 
 **Hard**
 
+- [x] Killer moves and the history heuristic: two killers per ply, bounded
+  depth-weighted quiet-move history, optional flags and four-way visualization
+- [x] Principal variation search and aspiration windows: null-window scouts,
+  full re-search on improvement, widening retries and completed-depth preservation
 - [x] Transposition table with Zobrist hashing (pieces, side to move, castling, en
   passant), EXACT/LOWER/UPPER bounds, depth checks, collision detection and mate-score
   ply adjustment
@@ -198,8 +229,6 @@ A tag such as `v0.1.0` builds all platforms before publishing a GitHub release;
 
 **Search**
 
-- [ ] Killer moves and the history heuristic
-- [ ] Principal variation search (PVS) and aspiration windows
 - [ ] Null-move pruning, late move reductions (LMR) and futility pruning
 - [ ] Static exchange evaluation (SEE) for ordering and quiescence pruning
 - [ ] Check extensions and mate-distance pruning

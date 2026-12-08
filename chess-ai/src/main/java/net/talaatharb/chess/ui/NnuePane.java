@@ -53,7 +53,7 @@ final class NnuePane extends TechniquePane<NnuePane.Result> {
     private NnueTrainer.Result lastTraining;
 
     NnuePane() {
-        super("nnue", "12. Neural network evaluation (NNUE)",
+        super("nnue", "14. Neural network evaluation (NNUE)",
                 "NNUE replaces the hand-written evaluation with a small network. The input is 768 one-hot "
                         + "features (6 piece types x 2 colours x 64 squares), seen from each side's perspective. "
                         + "The first layer is just a sum of the weight columns of the active features - the "

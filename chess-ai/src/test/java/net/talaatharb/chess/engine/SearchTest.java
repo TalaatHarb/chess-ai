@@ -2,6 +2,7 @@ package net.talaatharb.chess.engine;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.util.concurrent.atomic.AtomicBoolean;
 import net.talaatharb.chess.core.Board;
 import net.talaatharb.chess.core.Move;
 import net.talaatharb.chess.core.MoveList;
@@ -169,6 +170,138 @@ class SearchTest {
 
     private static int rootScore(SearchResult result, int move) {
         return result.rootMoves.stream().filter(r -> r.move() == move).findFirst().orElseThrow().score();
+    }
+
+    @Test
+    void pvsAndAspirationPreserveAlphaBetaScoresAndLegalPrincipalVariations() {
+        for (String fen : new String[] {MIDDLEGAME, Board.fromFen(MIDDLEGAME).mirrored().toFen()}) {
+            SearchResult baseline = search(fen, new SearchConfig().depth(4).iterativeDeepening(true)
+                    .killerMoves(true).historyHeuristic(true), new PstEvaluator(), null);
+            for (boolean pvs : new boolean[] {false, true}) {
+                for (boolean aspiration : new boolean[] {false, true}) {
+                    SearchResult result = search(fen, new SearchConfig().depth(4).iterativeDeepening(true)
+                            .killerMoves(true).historyHeuristic(true).principalVariationSearch(pvs)
+                            .aspirationWindows(aspiration), new PstEvaluator(), null);
+                    assertEquals(baseline.score, result.score, "PVS=" + pvs + " aspiration=" + aspiration);
+                    assertEquals(4, result.depth);
+                    assertTrue(Board.fromFen(fen).isLegal(result.bestMove));
+                    assertEquals(result.bestMove, result.pv[0]);
+                    Board replay = Board.fromFen(fen);
+                    for (int move : result.pv) {
+                        assertTrue(replay.isLegal(move), Move.toUci(move) + " in " + result.pvSan);
+                        replay.makeMove(move);
+                    }
+                    if (pvs) assertTrue(result.scoutSearches > 0);
+                    else assertEquals(0, result.scoutSearches);
+                }
+            }
+        }
+    }
+
+    @Test
+    void narrowAspirationWindowsWidenOnBothBoundsUntilIterationsAreExact() {
+        SearchResult result = search(MIDDLEGAME, new SearchConfig().depth(4).iterativeDeepening(true)
+                .principalVariationSearch(true).aspirationWindows(true).aspirationWindow(1),
+                new PstEvaluator(), null);
+        SearchResult baseline = search(MIDDLEGAME, new SearchConfig().depth(4).iterativeDeepening(true),
+                new PstEvaluator(), null);
+        assertEquals(baseline.score, result.score);
+        assertTrue(result.aspirationFailLows > 0 && result.aspirationFailHighs > 0);
+        assertTrue(result.pvsResearches > 0);
+        assertTrue(result.windows.size() > result.iterations.size());
+        for (SearchResult.Iteration iteration : result.iterations) {
+            SearchResult.WindowAttempt last = result.windows.stream().filter(w -> w.depth() == iteration.depth())
+                    .reduce((a, b) -> b).orElseThrow();
+            assertFalse(last.aborted());
+            assertTrue(last.score() > last.alpha() && last.score() < last.beta());
+            assertEquals(iteration.score(), last.score());
+        }
+        assertThrows(IllegalArgumentException.class, () -> new SearchConfig().aspirationWindow(0));
+    }
+
+    @Test
+    void exactRootScoresBypassRootScoutsAndAspirationButKeepInternalPvs() {
+        SearchConfig config = new SearchConfig().depth(3).iterativeDeepening(true).exactRootScores(true);
+        SearchResult baseline = search(MIDDLEGAME, config, new PstEvaluator(), null);
+        SearchResult result = search(MIDDLEGAME, config.principalVariationSearch(true)
+                .aspirationWindows(true).aspirationWindow(1), new PstEvaluator(), null);
+        assertEquals(baseline.score, result.score);
+        for (SearchResult.RootMove move : result.rootMoves) {
+            assertTrue(move.exact());
+            assertEquals(rootScore(baseline, move.move()), move.score(), move.san());
+        }
+        assertEquals(0, result.aspirationFailLows + result.aspirationFailHighs);
+        assertTrue(result.windows.stream().allMatch(w -> w.alpha() == -Search.INF && w.beta() == Search.INF));
+        assertTrue(result.scoutSearches > 0);
+    }
+
+    @Test
+    void stoppingAnAspirationRetryKeepsTheLastCompleteIteration() {
+        Board board = Board.fromFen("4k3/8/4p3/3p4/8/8/8/3QK3 w - - 0 1");
+        SearchResult first = new Search(new SearchConfig().depth(1), new MaterialEvaluator(), null).run(board);
+        AtomicBoolean stop = new AtomicBoolean();
+        SearchResult result = new Search(new SearchConfig().depth(8).iterativeDeepening(true)
+                .principalVariationSearch(true).aspirationWindows(true).aspirationWindow(1),
+                new MaterialEvaluator(), null).run(board, stop::get, iteration -> stop.set(true));
+        assertTrue(result.aborted);
+        assertEquals(1, result.depth);
+        assertEquals(1, result.iterations.size());
+        assertEquals(first.score, result.score);
+        assertEquals(first.bestMove, result.bestMove);
+        assertTrue(result.aspirationFailLows > 0);
+    }
+
+    @Test
+    void pvsAndAspirationWorkWithTranspositionsQuiescenceDrawsAndMates() {
+        for (String fen : new String[] {MIDDLEGAME, "7k/8/8/8/8/8/8/2Q3K1 w - - 99 80",
+                "6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1", "7k/6Q1/6K1/8/8/8/8/8 b - - 0 1"}) {
+            SearchConfig config = new SearchConfig().depth(4).iterativeDeepening(true).quiescence(true)
+                    .historyAware(true).killerMoves(true).historyHeuristic(true);
+            SearchResult baseline = search(fen, config, new PstEvaluator(), new TranspositionTable(16));
+            SearchResult result = search(fen, config.principalVariationSearch(true).aspirationWindows(true)
+                    .aspirationWindow(1), new PstEvaluator(), new TranspositionTable(16));
+            assertEquals(baseline.score, result.score, fen);
+            if (result.bestMove != Move.NONE) assertTrue(Board.fromFen(fen).isLegal(result.bestMove));
+        }
+    }
+
+    @Test
+    void quietOrderingSwitchesPreserveSearchScoresForEitherSide() {
+        for (String fen : new String[] {
+                MIDDLEGAME,
+                Board.fromFen(MIDDLEGAME).mirrored().toFen(),
+                "4k3/8/8/8/8/8/3r4/4K3 w - - 0 1"}) {
+            SearchResult baseline = search(fen, new SearchConfig().depth(4), new PstEvaluator(), null);
+            for (boolean killers : new boolean[] {false, true}) {
+                for (boolean history : new boolean[] {false, true}) {
+                    SearchResult result = search(fen, new SearchConfig().depth(4).killerMoves(killers)
+                            .historyHeuristic(history), new PstEvaluator(), null);
+                    assertEquals(baseline.score, result.score, fen + " killers=" + killers + " history=" + history);
+                    assertTrue(Board.fromFen(fen).isLegal(result.bestMove));
+                    if (!killers) assertTrue(result.killers.isEmpty());
+                    if (!history) assertTrue(result.history.isEmpty());
+                }
+            }
+        }
+    }
+
+    @Test
+    void quietOrderingLearnsAcrossIterationsAndReducesNodesOnMiddlegame() {
+        SearchResult baseline = search(MIDDLEGAME, new SearchConfig().depth(5).iterativeDeepening(true),
+                new PstEvaluator(), null);
+        SearchResult learned = search(MIDDLEGAME, new SearchConfig().depth(5).iterativeDeepening(true)
+                .killerMoves(true).historyHeuristic(true), new PstEvaluator(), null);
+        assertEquals(baseline.score, learned.score);
+        assertTrue(learned.nodes < baseline.nodes, () -> learned.nodes + " vs " + baseline.nodes);
+        assertTrue(learned.quietCutoffs > 0);
+        assertTrue(learned.killerCutoffs > 0 && learned.historyCutoffs > 0);
+        assertFalse(learned.killers.isEmpty());
+        assertFalse(learned.history.isEmpty());
+        SearchResult fresh = search(MIDDLEGAME, new SearchConfig().depth(5).iterativeDeepening(true)
+                .killerMoves(true).historyHeuristic(true), new PstEvaluator(), null);
+        assertEquals(learned.nodes, fresh.nodes, "Each search must start with fresh heuristic tables");
+        assertEquals(learned.killers, fresh.killers);
+        assertEquals(learned.history, fresh.history);
     }
 
     @Test
