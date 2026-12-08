@@ -1,0 +1,79 @@
+package net.talaatharb.chess.engine;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/** Everything a search learned; scores are centipawns from the root side to move's view. */
+public final class SearchResult {
+    public record RootMove(int move, String san, int score, boolean exact, long nodes) {}
+
+    public record Iteration(int depth, int score, int bestMove, String bestSan, long nodes, long timeMs,
+            int selectiveDepth, String pv) {}
+
+    /** Recorded node of the first plies of the tree; {@code whiteScore} is from white's view. */
+    public static final class TreeNode {
+        public enum Kind { SEARCHED, PRUNED, TT_CUTOFF, DRAW }
+
+        public final String san;
+        public final List<TreeNode> children = new ArrayList<>();
+        public Integer whiteScore;
+        public Kind kind = Kind.SEARCHED;
+        public boolean best;
+        public boolean cutoff;
+        public long nodes;
+
+        public TreeNode(String san) {
+            this.san = san;
+        }
+
+        public TreeNode child(String childSan) {
+            TreeNode node = new TreeNode(childSan);
+            children.add(node);
+            return node;
+        }
+    }
+
+    public int bestMove;
+    public String bestSan = "--";
+    public int score;
+    public int depth;
+    public int selectiveDepth;
+    public long nodes;
+    public long quiescenceNodes;
+    public long leafEvaluations;
+    public long betaCutoffs;
+    public long firstMoveCutoffs;
+    public long repetitionDraws;
+    public long fiftyMoveDraws;
+    public long timeMs;
+    public boolean aborted;
+    public int[] pv = new int[0];
+    public String pvSan = "";
+    public List<RootMove> rootMoves = new ArrayList<>();
+    public List<Iteration> iterations = new ArrayList<>();
+    public TreeNode tree;
+    public TranspositionTable.Stats tt;
+
+    public double firstMoveCutoffRate() {
+        return betaCutoffs == 0 ? 0 : (double) firstMoveCutoffs / betaCutoffs;
+    }
+
+    public long nodesPerSecond() {
+        return timeMs == 0 ? nodes * 1000 : nodes * 1000 / timeMs;
+    }
+
+    public static boolean isMate(int score) {
+        return Math.abs(score) >= Search.MATE - Search.MAX_PLY;
+    }
+
+    /** "+0.35" in pawns, or "#3" / "#-2" for mates (in moves). */
+    public static String format(int score) {
+        if (isMate(score)) {
+            int plies = Search.MATE - Math.abs(score);
+            int moves = (plies + 1) / 2;
+            return score > 0 ? "#" + moves : "#-" + moves;
+        }
+        return String.format(Locale.ROOT, "%+.2f", score / 100.0);
+    }
+}

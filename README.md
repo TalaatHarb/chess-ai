@@ -1,2 +1,208 @@
-# chess-ai
-A desktop app for explaining how different chess engine strategies work
+# Chess AI Explorer
+
+A JavaFX desktop laboratory for learning how chess engines think. Twelve vertical
+tabs progress from a random mover to a small NNUE-style neural network. Every tab
+puts a **playable board on the left**: play White or Black against that technique.
+On the right are the engine's **configuration and visualizations of its thinking**.
+The board, move generator, searches and evaluators are original Java code with no
+chess libraries.
+
+| # | Tier | Tab | What the engine does | Visualization |
+| --- | --- | --- | --- | --- |
+| 1 | Easy | Random moves | Uniformly random legal move (seedable) as a harness for move generation and turn handling | Legal moves by piece, perft node counts per depth, chosen-move arrow |
+| 2 | Easy | Material counting | P=1, N/B=3, R=5, Q=9; greedy 1-ply or "safe" 2-ply that sees recaptures | Gain/risk/net per move, material balance |
+| 3 | Easy | Move ordering (MVV-LVA) | Captures first by Most Valuable Victim, Least Valuable Attacker | Ordered move list with scores, nodes/cutoffs for none vs MVV-LVA |
+| 4 | Easy | Piece-square tables | Material plus positional bonuses per square | Per-piece PST heatmap, evaluation breakdown |
+| 5 | Moderate | Minimax & negamax | Full-width fixed-depth search | Expandable search tree with scores, root move scores, minimax vs negamax check |
+| 6 | Moderate | Alpha-beta pruning | Same result as negamax with pruned branches | Negamax vs alpha-beta nodes per depth, cutoff statistics, pruned tree |
+| 7 | Moderate | Iterative deepening | Depth 1, 2, 3... under a time budget, PV move first | Live per-iteration table, best move/score/time per depth |
+| 8 | Moderate | Quiescence search | Captures searched past the horizon with stand-pat | Horizon-effect preset, with/without comparison, quiescence nodes |
+| 9 | Hard | Transposition table | Zobrist hashing, EXACT/LOWER/UPPER bounds, depth-preferred replacement, collision detection | Zobrist key breakdown, hits/cutoffs/collisions, bound pie, fill bar |
+| 10 | Hard | Draws & repetition | Game history plus halfmove clock: threefold repetition and fifty-move rule inside the search, never mixed with cached TT scores | Repetition and fifty-move presets, history table, fifty-move progress, exact root scores |
+| 11 | Hard | Tapered evaluation | Middlegame/endgame blend by phase, with king safety, pawn structure and mobility | Phase bar, MG/EG/tapered term chart, tunable weights |
+| 12 | Hard | Neural network (NNUE) | 768 sparse inputs, incremental accumulator, clipped ReLU; trained by distilling the tapered evaluator on self-play positions | Live training loss, prediction scatter, neuron weight heatmaps, activations |
+
+## Run
+
+Install **JDK 21 or newer** and **Maven 3.9+**. A graphical desktop is required;
+Linux also needs GTK 3. From the repository root on Windows:
+
+```powershell
+mvn -f chess-ai\pom.xml javafx:run
+```
+
+On Linux/macOS, use `mvn -f chess-ai/pom.xml javafx:run`.
+
+## How to play
+
+- Click or drag a piece to move. Promotions offer a piece menu.
+- **New game as White / New game as Black** starts a game against the current tab's
+  engine. Playing Black flips the board and the engine moves first.
+- **Engine replies** toggles automatic replies. **Engine move** asks the engine to
+  move for the side to move. **Stop** ends a long search early, keeping the best
+  move found so far.
+- **Undo** takes back to your previous turn. Load any position with **Load FEN**.
+- **Analyze position** runs the engine with the current configuration and fills the
+  visualizations without moving. Arrows show the best move and principal variation.
+- Engines run on a background thread, so the UI stays responsive.
+
+## Screenshots
+
+### Easy
+
+![Random moves](img/01-random.png)
+![Material counting](img/02-material.png)
+![Move ordering](img/03-ordering.png)
+![Piece-square tables](img/04-pst.png)
+
+### Moderate
+
+![Minimax and negamax](img/05-minimax.png)
+![Alpha-beta pruning](img/06-alphabeta.png)
+![Iterative deepening](img/07-iterative.png)
+![Quiescence search](img/08-quiescence.png)
+
+### Hard
+
+![Transposition table](img/09-tt.png)
+![Draws and repetition](img/10-draws.png)
+![Tapered evaluation](img/11-tapered.png)
+![Neural network evaluation](img/12-nnue.png)
+
+## Build and verify
+
+```powershell
+mvn -f chess-ai\pom.xml clean verify
+mvn -f chess-ai\pom.xml verify "-Djavafx.smoke=true" "-Dprism.order=sw"
+mvn -f chess-ai\pom.xml -Prelease package
+java -jar chess-ai\target\chess-ai-0.0.1-SNAPSHOT-all.jar
+```
+
+Unit tests cover the rules and engines:
+
+- perft counts for standard positions, castling, en passant, promotion, check and
+  Zobrist consistency
+- negamax/minimax/alpha-beta equivalence, MVV-LVA cutoffs, quiescence and the
+  horizon effect
+- transposition tables, repetition and fifty-move draws
+- evaluator symmetry, tapered interpolation, NNUE incremental updates and training
+
+The desktop smoke test is opt-in locally. It renders every tab, runs every analysis,
+plays a game as Black, and checks draw scores. On headless Linux, run it through
+`xvfb-run -a mvn -f chess-ai/pom.xml verify -Djavafx.smoke=true -Dprism.order=sw`.
+Add `-Dchess.screenshots=<absolute path to img>` to regenerate the screenshots.
+
+Coverage reports are generated under `chess-ai/target/site/jacoco`. Release JARs
+include JavaFX native libraries for **the build machine's platform**. They are not
+universal JARs and do not bundle a JRE.
+
+## Structure and CI
+
+The layout follows [old-ai](https://github.com/TalaatHarb/old-ai): a nested Maven
+application, `net.talaatharb` packages, rules and engines separated from the UI,
+JUnit 5, JaCoCo, and a plain launcher for shaded desktop JARs.
+
+```text
+chess-ai/
+  pom.xml
+  src/main/java/net/talaatharb/chess/
+    core/                    # Board, moves, legal move generation, FEN/SAN/UCI, Zobrist, draws
+    engine/                  # Evaluators, search (minimax..quiescence), TT, tapered eval, NNUE
+    ui/                      # ChessBoardPane (reusable playable board), TechniquePane, 12 tabs
+    ChessAiLauncher.java
+  src/test/java/net/talaatharb/chess/
+    core/                    # Perft and rules
+    engine/                  # Search and evaluation
+    ui/                      # Opt-in JavaFX smoke test
+.github/workflows/
+  maven.yml                  # Linux, Windows and macOS verification + desktop smoke
+  release.yml                # vX.Y.Z tags: verified per-platform JARs and checksums
+```
+
+`ChessBoardPane` is the reusable component: a resizable canvas board with click/drag
+moves, highlights, arrows, game controls and an `Engine` callback. `TechniquePane`
+combines it with a scrollable configuration and visualization column. A new
+technique only implements `think`, `moveOf` and `show`.
+
+Pull requests and pushes to `develop`, `master` or `main` run the three-platform
+build, tests and coverage on `ubuntu-24.04`, `windows-2022` and `macos-15` (ARM64).
+A tag such as `v0.1.0` builds all platforms before publishing a GitHub release;
+`v0.1.0-rc.1` creates a prerelease.
+
+## Roadmap
+
+### Implemented
+
+**Foundations**
+
+- [x] Board representation, legal move generation (perft-verified), FEN, SAN and UCI
+- [x] Reusable playable board component, playable as White or Black, in every tab
+
+**Easy**
+
+- [x] Random legal move selection (baseline test harness)
+- [x] Material counting (greedy and recapture-aware)
+- [x] Basic move ordering: captures first with MVV-LVA
+- [x] Piece-square tables
+
+**Moderate**
+
+- [x] Minimax and negamax search
+- [x] Alpha-beta pruning (fail-soft) with cutoff statistics and an optional exact root-score mode
+- [x] Iterative deepening with time management and PV-first ordering
+- [x] Quiescence search with stand-pat
+
+**Hard**
+
+- [x] Transposition table with Zobrist hashing (pieces, side to move, castling, en
+  passant), EXACT/LOWER/UPPER bounds, depth checks, collision detection and mate-score
+  ply adjustment
+- [x] History-aware draw handling: threefold repetition and fifty-move rule inside
+  search, with TT probes/stores kept consistent with path-dependent draws
+- [x] Tapered evaluation: MG/EG blend by phase, king safety, pawn structure (doubled,
+  isolated, passed) and mobility
+- [x] NNUE-style learned evaluation: sparse 768-input accumulator with incremental
+  updates, trained in-app by distillation
+
+### Next
+
+**Search**
+
+- [ ] Killer moves and the history heuristic
+- [ ] Principal variation search (PVS) and aspiration windows
+- [ ] Null-move pruning, late move reductions (LMR) and futility pruning
+- [ ] Static exchange evaluation (SEE) for ordering and quiescence pruning
+- [ ] Check extensions and mate-distance pruning
+- [ ] Lazy SMP multithreaded search
+
+**Evaluation**
+
+- [ ] Texel tuning of hand-crafted weights from game results
+- [ ] HalfKP/HalfKA king-bucketed NNUE features, a second hidden layer, int8/int16
+  quantization and SIMD-friendly inference
+- [ ] Training on real game databases (PGN/EPD), with save/load of trained networks
+
+**Knowledge and tooling**
+
+- [ ] Opening book (Polyglot) and Syzygy endgame tablebases
+- [ ] UCI protocol, so the engines run in other GUIs and tournaments
+- [ ] Engine-vs-engine matches between tabs with Elo estimation
+- [ ] PGN import/export, game clock and move-list navigation
+
+## Educational scope
+
+The engines are deliberately small and readable rather than strong. They use a
+straightforward mailbox board, not bitboards. Search depths and time limits are
+bounded so each visualization stays responsive. The NNUE tab trains a tiny network
+in seconds from self-play positions labeled by the tapered evaluator. This
+demonstrates the architecture and the efficient incremental updates; it does not
+match the strength of networks trained on billions of positions.
+
+Conceptual references: the [Chess Programming Wiki](https://www.chessprogramming.org)
+(alpha-beta, quiescence, transposition tables, tapered eval, NNUE) and the Stockfish
+NNUE documentation. No third-party engine code is reproduced.
+
+## License
+
+Apache-2.0 (see [LICENSE](LICENSE)). OpenJFX is GPLv2 with the Classpath Exception.
+Runtime license texts are included under `META-INF` in release JARs.

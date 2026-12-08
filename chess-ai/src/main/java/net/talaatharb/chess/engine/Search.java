@@ -1,0 +1,551 @@
+package net.talaatharb.chess.engine;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import net.talaatharb.chess.core.Board;
+import net.talaatharb.chess.core.MoveList;
+import net.talaatharb.chess.core.Piece;
+import net.talaatharb.chess.core.San;
+
+/**
+ * A single, switchable game-tree search used by every search-based tab. Turning features on in
+ * {@link SearchConfig} walks the progression minimax -> negamax -> alpha-beta -> move ordering ->
+ * iterative deepening -> quiescence -> transposition table -> history-aware draw detection.
+ */
+public final class Search {
+    public static final int INF = 1_000_000;
+    public static final int MATE = 100_000;
+    public static final int MAX_PLY = 128;
+    private static final int NO_DRAW = Integer.MIN_VALUE;
+
+    private final SearchConfig config;
+    private final Evaluator evaluator;
+    private final TranspositionTable tt;
+    private final MoveList[] lists = new MoveList[MAX_PLY + 2];
+    private final int[][] pv = new int[MAX_PLY + 2][MAX_PLY + 2];
+    private final int[] pvLength = new int[MAX_PLY + 2];
+
+    private Board board;
+    private int rootSide;
+    private int rootPly;
+    private BooleanSupplier stopRequested;
+    private long deadline;
+    private boolean abortAllowed;
+    private boolean aborted;
+    private long nodes;
+    private long quiescenceNodes;
+    private long leafEvaluations;
+    private long betaCutoffs;
+    private long firstMoveCutoffs;
+    private long repetitionDraws;
+    private long fiftyMoveDraws;
+    private int selectiveDepth;
+
+    private record RootOutcome(int bestMove, int score, List<SearchResult.RootMove> moves,
+            SearchResult.TreeNode tree) {}
+
+    public Search(SearchConfig config, Evaluator evaluator, TranspositionTable tt) {
+        this.config = config;
+        this.evaluator = evaluator;
+        this.tt = tt;
+        for (int i = 0; i < lists.length; i++) {
+            lists[i] = new MoveList();
+        }
+    }
+
+    public SearchResult run(Board position) {
+        return run(position, () -> false, null);
+    }
+
+    public SearchResult run(Board position, BooleanSupplier stop, Consumer<SearchResult.Iteration> listener) {
+        long start = System.nanoTime();
+        board = position.copy();
+        rootSide = board.sideToMove();
+        rootPly = board.historySize();
+        stopRequested = stop;
+        evaluator.reset(board);
+        if (tt != null) {
+            tt.resetStats();
+        }
+        SearchResult result = new SearchResult();
+        MoveList rootMoves = board.legalMoves();
+        if (rootMoves.size() == 0) {
+            result.score = board.inCheck() ? -MATE : 0;
+            return finish(result, start, position);
+        }
+        boolean timed = config.iterativeDeepening() && config.timeLimitMs() > 0;
+        deadline = timed ? start + config.timeLimitMs() * 1_000_000L : Long.MAX_VALUE;
+        int firstDepth = config.iterativeDeepening() ? 1 : config.depth();
+        int previousBest = 0;
+        for (int depth = firstDepth; depth <= config.depth(); depth++) {
+            abortAllowed = depth > firstDepth;
+            RootOutcome outcome = searchRoot(rootMoves, depth, previousBest);
+            if (aborted) {
+                break;
+            }
+            previousBest = outcome.bestMove;
+            result.bestMove = outcome.bestMove;
+            result.score = outcome.score;
+            result.depth = depth;
+            result.rootMoves = outcome.moves;
+            result.tree = outcome.tree;
+            result.pv = java.util.Arrays.copyOf(pv[0], pvLength[0]);
+            long elapsed = (System.nanoTime() - start) / 1_000_000;
+            SearchResult.Iteration iteration = new SearchResult.Iteration(depth, outcome.score, outcome.bestMove,
+                    San.of(board, outcome.bestMove), nodes, elapsed, selectiveDepth, San.line(board, result.pv));
+            result.iterations.add(iteration);
+            if (listener != null) {
+                listener.accept(iteration);
+            }
+            if (timed && elapsed * 2 > config.timeLimitMs()) {
+                break;
+            }
+            if (SearchResult.isMate(outcome.score) && outcome.score > 0) {
+                break;
+            }
+        }
+        if (result.bestMove == 0) {
+            result.bestMove = rootMoves.get(0);
+        }
+        return finish(result, start, position);
+    }
+
+    private SearchResult finish(SearchResult result, long start, Board position) {
+        result.aborted = aborted;
+        result.nodes = nodes;
+        result.quiescenceNodes = quiescenceNodes;
+        result.leafEvaluations = leafEvaluations;
+        result.betaCutoffs = betaCutoffs;
+        result.firstMoveCutoffs = firstMoveCutoffs;
+        result.repetitionDraws = repetitionDraws;
+        result.fiftyMoveDraws = fiftyMoveDraws;
+        result.selectiveDepth = selectiveDepth;
+        result.timeMs = (System.nanoTime() - start) / 1_000_000;
+        result.tt = tt == null ? null : tt.stats().copy();
+        Board copy = position.copy();
+        if (result.bestMove != 0) {
+            result.bestSan = San.of(copy, result.bestMove);
+            result.pvSan = San.line(copy, result.pv);
+        }
+        return result;
+    }
+
+    private RootOutcome searchRoot(MoveList moves, int depth, int previousBest) {
+        for (int i = 0; i < moves.size(); i++) {
+            int move = moves.get(i);
+            moves.setScore(i, config.hashMoveFirst() && move == previousBest ? 1_000_000
+                    : MoveOrdering.score(board, move, config.ordering()));
+        }
+        for (int i = 0; i < moves.size(); i++) {
+            moves.pickBest(i);
+        }
+        SearchResult.TreeNode tree = config.treePlies() > 0 ? new SearchResult.TreeNode("Root") : null;
+        List<SearchResult.RootMove> scores = new ArrayList<>();
+        int alpha = -INF;
+        int best = -INF;
+        int bestMove = 0;
+        SearchResult.TreeNode bestChild = null;
+        pvLength[0] = 0;
+        for (int i = 0; i < moves.size(); i++) {
+            int move = moves.get(i);
+            String san = San.of(board, move);
+            SearchResult.TreeNode child = tree == null ? null : tree.child(san);
+            long before = nodes;
+            board.makeMove(move);
+            evaluator.afterMake(board);
+            int score = switch (config.algorithm()) {
+                case MINIMAX -> {
+                    int white = minimax(depth - 1, 1, child);
+                    yield rootSide == Piece.WHITE ? white : -white;
+                }
+                case NEGAMAX -> -negamax(depth - 1, 1, child);
+                case ALPHA_BETA -> -alphaBeta(depth - 1, -INF, config.exactRootScores() ? INF : -alpha, 1, child);
+            };
+            board.unmakeMove();
+            evaluator.afterUnmake();
+            if (aborted) {
+                break;
+            }
+            boolean exact = config.algorithm() != SearchConfig.Algorithm.ALPHA_BETA || i == 0 || score > alpha
+                    || config.exactRootScores();
+            scores.add(new SearchResult.RootMove(move, san, score, exact, nodes - before));
+            if (child != null) {
+                child.whiteScore = rootSide == Piece.WHITE ? score : -score;
+                child.nodes = nodes - before;
+            }
+            if (score > best) {
+                best = score;
+                bestMove = move;
+                bestChild = child;
+                updatePv(0, move);
+            }
+            if (score > alpha) {
+                alpha = score;
+            }
+        }
+        if (bestChild != null) {
+            bestChild.best = true;
+        }
+        return new RootOutcome(bestMove, best, scores, tree);
+    }
+
+    /** Textbook minimax: white maximizes, black minimizes, scores always from white's view. */
+    private int minimax(int depth, int ply, SearchResult.TreeNode node) {
+        pvLength[ply] = ply;
+        nodes++;
+        if (shouldStop()) return 0;
+        selectiveDepth = Math.max(selectiveDepth, ply);
+        if (config.historyAware()) {
+            int draw = drawCheck(ply);
+            if (draw != NO_DRAW) return white(markDraw(node, draw));
+        }
+        if (depth <= 0 || ply >= MAX_PLY) {
+            leafEvaluations++;
+            return white(evaluator.evaluate(board));
+        }
+        boolean maximizing = board.sideToMove() == Piece.WHITE;
+        int best = maximizing ? -INF : INF;
+        int legal = 0;
+        boolean recording = node != null && ply < config.treePlies();
+        SearchResult.TreeNode bestChild = null;
+        MoveList moves = lists[ply];
+        board.generate(moves, false);
+        for (int i = 0; i < moves.size(); i++) {
+            int move = moves.get(i);
+            String san = recording ? San.of(board, move) : null;
+            board.makeMove(move);
+            if (board.leftKingInCheck()) {
+                board.unmakeMove();
+                continue;
+            }
+            legal++;
+            evaluator.afterMake(board);
+            SearchResult.TreeNode child = recording ? node.child(san) : null;
+            long before = nodes;
+            int value = minimax(depth - 1, ply + 1, child);
+            board.unmakeMove();
+            evaluator.afterUnmake();
+            if (aborted) return 0;
+            if (child != null) {
+                child.whiteScore = value;
+                child.nodes = nodes - before;
+            }
+            if (maximizing ? value > best : value < best) {
+                best = value;
+                bestChild = child;
+                updatePv(ply, move);
+            }
+        }
+        if (legal == 0) {
+            return white(board.inCheck() ? -(MATE - ply) : drawScore(ply));
+        }
+        if (bestChild != null) bestChild.best = true;
+        return best;
+    }
+
+    /** Negamax: one maximizing routine, score from the side to move's view, negated per ply. */
+    private int negamax(int depth, int ply, SearchResult.TreeNode node) {
+        pvLength[ply] = ply;
+        nodes++;
+        if (shouldStop()) return 0;
+        selectiveDepth = Math.max(selectiveDepth, ply);
+        if (config.historyAware()) {
+            int draw = drawCheck(ply);
+            if (draw != NO_DRAW) return markDraw(node, draw);
+        }
+        if (depth <= 0 || ply >= MAX_PLY) {
+            leafEvaluations++;
+            return evaluator.evaluate(board);
+        }
+        int best = -INF;
+        int legal = 0;
+        boolean recording = node != null && ply < config.treePlies();
+        SearchResult.TreeNode bestChild = null;
+        MoveList moves = lists[ply];
+        board.generate(moves, false);
+        for (int i = 0; i < moves.size(); i++) {
+            int move = moves.get(i);
+            String san = recording ? San.of(board, move) : null;
+            board.makeMove(move);
+            if (board.leftKingInCheck()) {
+                board.unmakeMove();
+                continue;
+            }
+            legal++;
+            evaluator.afterMake(board);
+            SearchResult.TreeNode child = recording ? node.child(san) : null;
+            long before = nodes;
+            int value = -negamax(depth - 1, ply + 1, child);
+            board.unmakeMove();
+            evaluator.afterUnmake();
+            if (aborted) return 0;
+            if (child != null) {
+                child.whiteScore = white(value);
+                child.nodes = nodes - before;
+            }
+            if (value > best) {
+                best = value;
+                bestChild = child;
+                updatePv(ply, move);
+            }
+        }
+        if (legal == 0) {
+            return board.inCheck() ? -(MATE - ply) : drawScore(ply);
+        }
+        if (bestChild != null) bestChild.best = true;
+        return best;
+    }
+
+    /** Fail-soft negamax alpha-beta with optional TT, quiescence and draw detection. */
+    private int alphaBeta(int depth, int alpha, int beta, int ply, SearchResult.TreeNode node) {
+        pvLength[ply] = ply;
+        selectiveDepth = Math.max(selectiveDepth, ply);
+        if (config.historyAware()) {
+            int draw = drawCheck(ply);
+            if (draw != NO_DRAW) {
+                nodes++;
+                return markDraw(node, draw);
+            }
+        }
+        if (depth <= 0 && config.quiescence()) {
+            return quiesce(alpha, beta, ply);
+        }
+        nodes++;
+        if (shouldStop()) return 0;
+        if (depth <= 0 || ply >= MAX_PLY) {
+            leafEvaluations++;
+            return evaluator.evaluate(board);
+        }
+        int hashMove = 0;
+        if (tt != null) {
+            int slot = tt.probe(board.key());
+            if (slot >= 0) {
+                hashMove = tt.move(slot);
+                if (tt.depth(slot) >= depth) {
+                    if (config.historyAware() && board.halfmoveClock() + tt.depth(slot) >= 100) {
+                        // The cached score was computed with a different fifty-move counter.
+                        tt.stats().drawGuardSkips++;
+                    } else {
+                        int score = fromTt(tt.score(slot), ply);
+                        int bound = tt.bound(slot);
+                        if (bound == TranspositionTable.EXACT
+                                || (bound == TranspositionTable.LOWER && score >= beta)
+                                || (bound == TranspositionTable.UPPER && score <= alpha)) {
+                            tt.stats().cutoffs++;
+                            if (node != null) node.kind = SearchResult.TreeNode.Kind.TT_CUTOFF;
+                            if (hashMove != 0) {
+                                pv[ply][ply] = hashMove;
+                                pvLength[ply] = ply + 1;
+                            }
+                            return score;
+                        }
+                    }
+                }
+            }
+        }
+        MoveList moves = lists[ply];
+        board.generate(moves, false);
+        if (hashMove != 0 && !moves.contains(hashMove)) {
+            // A different position produced this entry (true 64-bit collision): never play its move.
+            tt.stats().rejectedMoves++;
+            hashMove = 0;
+        }
+        for (int i = 0; i < moves.size(); i++) {
+            int move = moves.get(i);
+            moves.setScore(i, config.hashMoveFirst() && move == hashMove && hashMove != 0 ? 1_000_000
+                    : MoveOrdering.score(board, move, config.ordering()));
+        }
+        int originalAlpha = alpha;
+        int best = -INF;
+        int bestMove = 0;
+        int legal = 0;
+        boolean recording = node != null && ply < config.treePlies();
+        SearchResult.TreeNode bestChild = null;
+        for (int i = 0; i < moves.size(); i++) {
+            moves.pickBest(i);
+            int move = moves.get(i);
+            String san = recording ? San.of(board, move) : null;
+            board.makeMove(move);
+            if (board.leftKingInCheck()) {
+                board.unmakeMove();
+                continue;
+            }
+            legal++;
+            evaluator.afterMake(board);
+            SearchResult.TreeNode child = recording ? node.child(san) : null;
+            long before = nodes;
+            int score = -alphaBeta(depth - 1, -beta, -alpha, ply + 1, child);
+            board.unmakeMove();
+            evaluator.afterUnmake();
+            if (aborted) return 0;
+            if (child != null) {
+                child.whiteScore = white(score);
+                child.nodes = nodes - before;
+            }
+            if (score > best) {
+                best = score;
+                bestMove = move;
+                bestChild = child;
+                if (score > alpha) {
+                    alpha = score;
+                    updatePv(ply, move);
+                    if (alpha >= beta) {
+                        betaCutoffs++;
+                        if (legal == 1) firstMoveCutoffs++;
+                        if (child != null) child.cutoff = true;
+                        if (recording) addPruned(node, moves, i + 1);
+                        break;
+                    }
+                }
+            }
+        }
+        if (legal == 0) {
+            return board.inCheck() ? -(MATE - ply) : drawScore(ply);
+        }
+        if (bestChild != null) bestChild.best = true;
+        if (tt != null) {
+            int bound = best <= originalAlpha ? TranspositionTable.UPPER
+                    : best >= beta ? TranspositionTable.LOWER : TranspositionTable.EXACT;
+            tt.store(board.key(), bound == TranspositionTable.UPPER ? 0 : bestMove, toTt(best, ply), depth, bound);
+        }
+        return best;
+    }
+
+    /** Searches captures and promotions (all evasions when in check) until the position is quiet. */
+    private int quiesce(int alpha, int beta, int ply) {
+        pvLength[ply] = ply;
+        nodes++;
+        quiescenceNodes++;
+        if (shouldStop()) return 0;
+        selectiveDepth = Math.max(selectiveDepth, ply);
+        boolean inCheck = board.inCheck();
+        int best = -INF;
+        if (!inCheck || ply >= MAX_PLY) {
+            leafEvaluations++;
+            int standPat = evaluator.evaluate(board);
+            if (standPat >= beta || ply >= MAX_PLY) return standPat;
+            if (standPat > alpha) alpha = standPat;
+            best = standPat;
+        }
+        MoveList moves = lists[ply];
+        board.generate(moves, !inCheck);
+        for (int i = 0; i < moves.size(); i++) {
+            moves.setScore(i, MoveOrdering.mvvLva(board, moves.get(i)));
+        }
+        int legal = 0;
+        for (int i = 0; i < moves.size(); i++) {
+            moves.pickBest(i);
+            int move = moves.get(i);
+            board.makeMove(move);
+            if (board.leftKingInCheck()) {
+                board.unmakeMove();
+                continue;
+            }
+            legal++;
+            evaluator.afterMake(board);
+            int score = -quiesce(-beta, -alpha, ply + 1);
+            board.unmakeMove();
+            evaluator.afterUnmake();
+            if (aborted) return 0;
+            if (score > best) {
+                best = score;
+                if (score > alpha) {
+                    alpha = score;
+                    updatePv(ply, move);
+                    if (alpha >= beta) {
+                        betaCutoffs++;
+                        if (legal == 1) firstMoveCutoffs++;
+                        break;
+                    }
+                }
+            }
+        }
+        if (inCheck && legal == 0) {
+            return -(MATE - ply);
+        }
+        return best;
+    }
+
+    private void addPruned(SearchResult.TreeNode node, MoveList moves, int from) {
+        for (int j = from; j < moves.size(); j++) {
+            int move = moves.get(j);
+            board.makeMove(move);
+            boolean illegal = board.leftKingInCheck();
+            board.unmakeMove();
+            if (!illegal) {
+                node.child(San.of(board, move)).kind = SearchResult.TreeNode.Kind.PRUNED;
+            }
+        }
+    }
+
+    /**
+     * Fifty-move rule, a repetition inside the search path (twofold is enough: the side could repeat
+     * again), or a third occurrence counting positions from the game before the root.
+     */
+    private int drawCheck(int ply) {
+        if (board.halfmoveClock() >= 100) {
+            fiftyMoveDraws++;
+            return drawScore(ply);
+        }
+        int size = board.historySize();
+        long key = board.key();
+        int limit = Math.max(0, size - board.halfmoveClock());
+        int earlier = 0;
+        for (int i = size - 2; i >= limit; i -= 2) {
+            if (board.historyKey(i) == key) {
+                if (i >= rootPly || ++earlier >= 2) {
+                    repetitionDraws++;
+                    return drawScore(ply);
+                }
+            }
+        }
+        return NO_DRAW;
+    }
+
+    private int markDraw(SearchResult.TreeNode node, int score) {
+        if (node != null) node.kind = SearchResult.TreeNode.Kind.DRAW;
+        return score;
+    }
+
+    /** Contempt: the root side scores a draw as slightly bad (or good when negative). */
+    private int drawScore(int ply) {
+        return board.sideToMove() == rootSide ? -config.contempt() : config.contempt();
+    }
+
+    private int white(int sideToMoveScore) {
+        return board.sideToMove() == Piece.WHITE ? sideToMoveScore : -sideToMoveScore;
+    }
+
+    private void updatePv(int ply, int move) {
+        pv[ply][ply] = move;
+        int length = Math.max(pvLength[ply + 1], ply + 1);
+        for (int i = ply + 1; i < length; i++) {
+            pv[ply][i] = pv[ply + 1][i];
+        }
+        pvLength[ply] = length;
+    }
+
+    private boolean shouldStop() {
+        if (!aborted && (nodes & 1023) == 0) {
+            if (stopRequested.getAsBoolean() || (abortAllowed && System.nanoTime() > deadline)) {
+                aborted = true;
+            }
+        }
+        return aborted;
+    }
+
+    /** Mate scores are stored relative to the node so they stay correct at other plies. */
+    private static int toTt(int score, int ply) {
+        if (score >= MATE - MAX_PLY) return score + ply;
+        if (score <= -(MATE - MAX_PLY)) return score - ply;
+        return score;
+    }
+
+    private static int fromTt(int score, int ply) {
+        if (score >= MATE - MAX_PLY) return score - ply;
+        if (score <= -(MATE - MAX_PLY)) return score + ply;
+        return score;
+    }
+}

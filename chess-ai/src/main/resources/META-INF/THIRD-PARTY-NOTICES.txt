@@ -1,0 +1,17 @@
+Chess AI Explorer runtime dependencies
+
+OpenJFX 21.0.2 (javafx-base, javafx-graphics, javafx-controls)
+Copyright Oracle and/or its affiliates and OpenJFX contributors.
+License: GNU General Public License version 2 with the Classpath Exception.
+See licenses/OpenJFX-LICENSE.txt in this directory.
+Project: https://openjfx.io/
+Corresponding source, including native code, build scripts and third-party notices:
+https://github.com/openjdk/jfx21u
+https://github.com/openjdk/jfx21u/tree/21.0.2%2B5
+
+These dependencies are used without modification. Their licenses apply to their
+own code independently of the application's Apache License 2.0.
+
+The chess rules, engines, evaluation tables, piece drawings and neural network
+in this application are original implementations; no third-party engine code,
+piece artwork or pre-trained weights are included.

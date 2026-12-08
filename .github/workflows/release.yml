@@ -1,0 +1,107 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: Linux-x64
+          - os: windows-2022
+            platform: Windows-x64
+          - os: macos-15
+            platform: macOS-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: temurin
+          cache: maven
+          cache-dependency-path: chess-ai/pom.xml
+      - name: Validate release tag
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          if ($env:RELEASE_TAG -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$') {
+            throw 'Expected a tag such as v1.2.3 or v1.2.3-rc.1'
+          }
+          "VERSION=$($env:RELEASE_TAG.Substring(1))" >> $env:GITHUB_ENV
+      - name: Build release (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a mvn -B -ntp -f chess-ai/pom.xml -Prelease "-Drevision=$VERSION" clean verify -Djavafx.smoke=true -Dprism.order=sw
+      - name: Build release (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: mvn -B -ntp -f chess-ai\pom.xml -Prelease "-Drevision=$env:VERSION" clean verify "-Djavafx.smoke=true" "-Dprism.order=sw"
+      - name: Build release (macOS)
+        if: runner.os == 'macOS'
+        run: mvn -B -ntp -f chess-ai/pom.xml -Prelease "-Drevision=$VERSION" clean verify -Djavafx.smoke=true -Dprism.order=sw
+      - name: Stage platform JAR
+        shell: pwsh
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          New-Item -ItemType Directory -Path dist | Out-Null
+          Copy-Item "chess-ai/target/chess-ai-$env:VERSION-all.jar" "dist/chess-ai-$env:VERSION-$env:PLATFORM.jar"
+          Copy-Item LICENSE dist/LICENSE.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.platform }}
+          path: dist/
+          if-no-files-found: error
+      - name: Upload release test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-reports-${{ matrix.platform }}
+          path: chess-ai/target/surefire-reports/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          path: dist
+          merge-multiple: true
+      - name: Checksums and GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          curl --fail --location --silent --show-error `
+            --output dist/OpenJFX-21.0.2-source.zip `
+            'https://github.com/openjdk/jfx21u/archive/refs/tags/21.0.2%2B5.zip'
+          if ($LASTEXITCODE -ne 0) { throw 'OpenJFX corresponding source download failed.' }
+          Get-ChildItem dist -File | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          } | Set-Content dist/SHA256SUMS.txt
+          $files = (Get-ChildItem dist -File).FullName
+          $options = @()
+          if ($env:RELEASE_TAG.Contains('-')) { $options += '--prerelease' }
+          gh release create $env:RELEASE_TAG @files --verify-tag --generate-notes @options `
+            --title "Chess AI Explorer $env:RELEASE_TAG" `
+            --notes 'Use the JAR matching your OS/architecture. Requires Java 21+ and a graphical desktop. Run java -jar <file>.jar. Linux requires GTK 3. See SHA256SUMS.txt for checksums.'
+          if ($LASTEXITCODE -ne 0) { throw 'GitHub release publishing failed.' }

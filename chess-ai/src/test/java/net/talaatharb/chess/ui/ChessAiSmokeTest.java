@@ -1,0 +1,225 @@
+package net.talaatharb.chess.ui;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.awt.image.BufferedImage;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.concurrent.Callable;
+import javafx.scene.image.PixelReader;
+import javafx.scene.image.WritableImage;
+import javax.imageio.ImageIO;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import javafx.application.Platform;
+import javafx.scene.Node;
+import javafx.scene.chart.BarChart;
+import javafx.scene.chart.XYChart;
+import javafx.scene.control.Button;
+import javafx.scene.control.Label;
+import javafx.scene.control.TableView;
+import javafx.scene.control.TreeView;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.VBox;
+import javafx.stage.Stage;
+import javafx.stage.Window;
+import net.talaatharb.chess.core.Move;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+
+@EnabledIfSystemProperty(named = "javafx.smoke", matches = "true")
+class ChessAiSmokeTest {
+    private static final String[] PREFIXES = {"random", "material", "ordering", "pst", "minimax", "alphabeta",
+            "iterative", "quiescence", "tt", "draws", "tapered", "nnue"};
+
+    @Test
+    void everyTabAnalyzesAndPlays() throws Exception {
+        CountDownLatch started = new CountDownLatch(1);
+        AtomicReference<Throwable> uncaught = new AtomicReference<>();
+        Platform.startup(() -> {
+            Platform.setImplicitExit(false);
+            Thread.currentThread().setUncaughtExceptionHandler((thread, error) -> uncaught.set(error));
+            started.countDown();
+        });
+        assertTrue(started.await(15, TimeUnit.SECONDS));
+        AtomicReference<MainView> view = new AtomicReference<>();
+        AtomicReference<Stage> stage = new AtomicReference<>();
+        try {
+            fx(() -> {
+                stage.set(new Stage());
+                new ChessAiApplication().start(stage.get());
+                view.set((MainView) stage.get().getScene().getRoot());
+                assertTrue(stage.get().isMaximized());
+                assertEquals(PREFIXES.length, view.get().tabs().getTabs().size());
+                return null;
+            });
+            for (int i = 0; i < PREFIXES.length; i++) {
+                int index = i;
+                String prefix = PREFIXES[i];
+                fx(() -> {
+                    view.get().tabs().getSelectionModel().select(index);
+                    view.get().applyCss();
+                    view.get().layout();
+                    Node content = content(view.get(), index);
+                    assertEquals("tab-" + prefix, view.get().tabs().getTabs().get(index).getId());
+                    assertNotNull(content.lookup("#" + prefix + "-board"), prefix);
+                    assertTrue(content.lookup("#" + prefix + "-board").getLayoutBounds().getWidth() > 250, prefix);
+                    assertControlAlignment(content);
+                    Button analyze = (Button) content.lookup("#" + prefix + "-analyze");
+                    assertNotNull(analyze, prefix);
+                    analyze.fire();
+                    return null;
+                });
+                awaitIdle(view.get(), index, prefix);
+                fx(() -> {
+                    Node content = content(view.get(), index);
+                    String status = ((Label) content.lookup("#" + prefix + "-status")).getText();
+                    assertFalse(status.contains("error"), prefix + ": " + status);
+                    assertTrue(hasData(content), "No visualisation data in " + prefix);
+                    assertTrue(Window.getWindows().stream().noneMatch(w -> w != stage.get() && w.isShowing()),
+                            "Unexpected dialog in " + prefix);
+                    WritableImage image = view.get().snapshot(null, null);
+                    assertNotNull(image);
+                    saveScreenshot(image, String.format("%02d-%s.png", index + 1, prefix));
+                    return null;
+                });
+            }
+            playAgainstEngine(view.get());
+            drawAwareness(view.get());
+            assertNull(uncaught.get(), () -> "Uncaught JavaFX error: " + uncaught.get());
+        } finally {
+            fx(() -> {
+                if (view.get() != null) {
+                    view.get().close();
+                }
+                if (stage.get() != null) {
+                    stage.get().close();
+                }
+                Platform.exit();
+                return null;
+            });
+        }
+    }
+
+    /** Saves README screenshots when run with {@code -Dchess.screenshots=<directory>}. */
+    private static void saveScreenshot(WritableImage image, String name) throws Exception {
+        String directory = System.getProperty("chess.screenshots");
+        if (directory == null || directory.isBlank()) {
+            return;
+        }
+        int width = (int) image.getWidth();
+        int height = (int) image.getHeight();
+        BufferedImage buffered = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+        PixelReader reader = image.getPixelReader();
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                buffered.setRGB(x, y, reader.getArgb(x, y));
+            }
+        }
+        Path folder = Files.createDirectories(Path.of(directory));
+        ImageIO.write(buffered, "png", folder.resolve(name).toFile());
+    }
+
+    private static void playAgainstEngine(MainView view) throws Exception {
+        int index = 3;
+        ChessBoardPane board = fx(() -> {
+            view.tabs().getSelectionModel().select(index);
+            ChessBoardPane pane = view.panes().get(index).board();
+            ((Button) content(view, index).lookup("#pst-new-black")).fire();
+            return pane;
+        });
+        awaitIdle(view, index, "pst");
+        fx(() -> {
+            assertEquals(1, board.sanMoves().size(), "Engine should open as White");
+            assertEquals(1, board.position().sideToMove());
+            board.canvas().simulateMove(Move.parseSquare("e7"), Move.parseSquare("e5"));
+            return null;
+        });
+        awaitIdle(view, index, "pst");
+        fx(() -> {
+            assertEquals(3, board.sanMoves().size(), board.sanMoves().toString());
+            assertEquals("e5", board.sanMoves().get(1));
+            ((Button) content(view, index).lookup("#pst-undo")).fire();
+            assertEquals(1, board.sanMoves().size());
+            return null;
+        });
+    }
+
+    private static void drawAwareness(MainView view) throws Exception {
+        int index = 9;
+        fx(() -> {
+            view.tabs().getSelectionModel().select(index);
+            Node content = content(view, index);
+            ((Button) content.lookup("#draws-repetition")).fire();
+            ((Button) content.lookup("#draws-analyze")).fire();
+            return null;
+        });
+        awaitIdle(view, index, "draws");
+        fx(() -> {
+            @SuppressWarnings("unchecked")
+            BarChart<String, Number> chart = (BarChart<String, Number>) content(view, index).lookup("#draws-scores");
+            XYChart.Data<String, Number> repeat = chart.getData().getFirst().getData().stream()
+                    .filter(d -> d.getXValue().startsWith("Qc1")).findFirst().orElseThrow();
+            assertEquals(0.0, repeat.getYValue().doubleValue(), 1e-9, "Repeating must score as a draw");
+            assertNotEquals("Qc1", chart.getData().getFirst().getData().getFirst().getXValue().replace("*", ""));
+            TableView<?> history = (TableView<?>) content(view, index).lookup("#draws-history");
+            assertEquals(7, history.getItems().size());
+            return null;
+        });
+    }
+
+    private static Node content(MainView view, int index) {
+        return view.tabs().getTabs().get(index).getContent();
+    }
+
+    private static void awaitIdle(MainView view, int index, String prefix) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(90);
+        Thread.sleep(50);
+        while (fx(() -> view.panes().get(index).board().isThinking())) {
+            assertTrue(System.nanoTime() < deadline, "Timed out waiting for " + prefix);
+            Thread.sleep(50);
+        }
+        fx(() -> null);
+    }
+
+    private static boolean hasData(Node content) {
+        for (Node node : content.lookupAll(".chart")) {
+            if (node instanceof XYChart<?, ?> chart && !chart.getData().isEmpty()
+                    && !chart.getData().getFirst().getData().isEmpty()) {
+                return true;
+            }
+        }
+        for (Node node : content.lookupAll(".tree-view")) {
+            if (node instanceof TreeView<?> tree && tree.getRoot() != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void assertControlAlignment(Node content) {
+        for (Node node : content.lookupAll(".control-row")) {
+            HBox row = (HBox) node;
+            Double bottom = null;
+            for (Node child : row.getChildren()) {
+                if (!child.isManaged() || child instanceof javafx.scene.control.CheckBox) {
+                    continue;
+                }
+                Node control = child instanceof VBox labeled ? labeled.getChildren().getLast() : child;
+                double y = control.localToScene(control.getBoundsInLocal()).getMaxY();
+                if (bottom != null) {
+                    assertEquals(bottom, y, 1.5, "Control bottoms must align within each control row");
+                }
+                bottom = y;
+            }
+        }
+    }
+
+    private static <T> T fx(Callable<T> action) throws Exception {
+        FutureTask<T> task = new FutureTask<>(action);
+        Platform.runLater(task);
+        return task.get(30, TimeUnit.SECONDS);
+    }
+}
