@@ -51,7 +51,8 @@ class ChessAiSmokeTest {
                 stage.set(new Stage());
                 new ChessAiApplication().start(stage.get());
                 view.set((MainView) stage.get().getScene().getRoot());
-                assertTrue(stage.get().isMaximized());
+                // Maximization is a window-manager request, not a portable startup guarantee.
+                assertTrue(stage.get().isShowing(), "Application window must be showing");
                 assertEquals(PREFIXES.length, view.get().tabs().getTabs().size());
                 return null;
             });
