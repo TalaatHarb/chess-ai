@@ -42,6 +42,11 @@ On Linux/macOS, use `mvn -f chess-ai/pom.xml javafx:run`.
   move for the side to move. **Stop** ends a long search early, keeping the best
   move found so far.
 - **Undo** takes back to your previous turn. Load any position with **Load FEN**.
+- **Start / Back / Forward / End** navigate the recorded game one half-move at a
+  time, showing the current position number without deleting any moves. Historical
+  positions are read-only: use **Analyze position** to inspect them, then return to
+  **End** to continue playing. Navigation cancels any running search and never
+  triggers an automatic engine reply.
 - **Analyze position** runs the engine with the current configuration and fills the
   visualizations without moving. Arrows show the best move and principal variation.
 - Engines run on a background thread, so the UI stays responsive.
@@ -71,6 +76,26 @@ On Linux/macOS, use `mvn -f chess-ai/pom.xml javafx:run`.
 
 ## Build and verify
 
+### Windows portable release
+
+Download `chess-ai-<version>-Windows-x64-portable.zip` from a GitHub release,
+extract it, and run `ChessAiExplorer\ChessAiExplorer.exe`. Keep the entire extracted
+folder together: it contains the application and its Java runtime. **No Java/JRE
+installation or administrator access is required.**
+
+To build it locally on Windows with a JDK (including `jpackage`) and PowerShell 7:
+
+```powershell
+mvn -f chess-ai\pom.xml -Prelease "-Drevision=0.1.0" clean verify
+.\.github\scripts\build-windows-portable.ps1 -Version 0.1.0
+```
+
+The script packages an app image, zips it into `dist\`, and verifies that the
+extracted executable opens its window with `JAVA_HOME` unset and Java removed from
+`PATH`. Release CI performs the same check using JDK 21. No installer is generated.
+
+### JARs and tests
+
 ```powershell
 mvn -f chess-ai\pom.xml clean verify
 mvn -f chess-ai\pom.xml verify "-Djavafx.smoke=true" "-Dprism.order=sw"
@@ -88,13 +113,14 @@ Unit tests cover the rules and engines:
 - evaluator symmetry, tapered interpolation, NNUE incremental updates and training
 
 The desktop smoke test is opt-in locally. It renders every tab, runs every analysis,
-plays a game as Black, and checks draw scores. On headless Linux, run it through
+plays a game as Black, reviews recorded positions (including repetition history),
+and checks draw scores. On headless Linux, run it through
 `xvfb-run -a mvn -f chess-ai/pom.xml verify -Djavafx.smoke=true -Dprism.order=sw`.
 Add `-Dchess.screenshots=<absolute path to img>` to regenerate the screenshots.
 
 Coverage reports are generated under `chess-ai/target/site/jacoco`. Release JARs
 include JavaFX native libraries for **the build machine's platform**. They are not
-universal JARs and do not bundle a JRE.
+universal JARs and do not bundle a JRE; the Windows portable ZIP does bundle one.
 
 ## Structure and CI
 
@@ -116,7 +142,9 @@ chess-ai/
     ui/                      # Opt-in JavaFX smoke test
 .github/workflows/
   maven.yml                  # Linux, Windows and macOS verification + desktop smoke
-  release.yml                # vX.Y.Z tags: verified per-platform JARs and checksums
+  release.yml                # vX.Y.Z tags: per-platform JARs, Windows portable ZIP, checksums
+.github/scripts/
+  build-windows-portable.ps1  # jpackage app image and standalone startup check
 ```
 
 `ChessBoardPane` is the reusable component: a resizable canvas board with click/drag
@@ -137,6 +165,8 @@ A tag such as `v0.1.0` builds all platforms before publishing a GitHub release;
 
 - [x] Board representation, legal move generation (perft-verified), FEN, SAN and UCI
 - [x] Reusable playable board component, playable as White or Black, in every tab
+- [x] Start/back/forward/end game review with historical-position analysis
+- [x] Windows portable release with executable and bundled Java runtime
 
 **Easy**
 
@@ -187,7 +217,7 @@ A tag such as `v0.1.0` builds all platforms before publishing a GitHub release;
 - [ ] Opening book (Polyglot) and Syzygy endgame tablebases
 - [ ] UCI protocol, so the engines run in other GUIs and tournaments
 - [ ] Engine-vs-engine matches between tabs with Elo estimation
-- [ ] PGN import/export, game clock and move-list navigation
+- [ ] PGN import/export and game clock
 
 ## Educational scope
 

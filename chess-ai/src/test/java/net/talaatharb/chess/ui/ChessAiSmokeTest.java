@@ -13,6 +13,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicBoolean;
 import javafx.application.Platform;
 import javafx.scene.Node;
 import javafx.scene.chart.BarChart;
@@ -26,6 +27,7 @@ import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
 import javafx.stage.Window;
 import net.talaatharb.chess.core.Move;
+import net.talaatharb.chess.core.Board;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
@@ -88,6 +90,7 @@ class ChessAiSmokeTest {
                 });
             }
             playAgainstEngine(view.get());
+            reviewGame(view.get());
             drawAwareness(view.get());
             assertNull(uncaught.get(), () -> "Uncaught JavaFX error: " + uncaught.get());
         } finally {
@@ -167,6 +170,112 @@ class ChessAiSmokeTest {
             assertNotEquals("Qc1", chart.getData().getFirst().getData().getFirst().getXValue().replace("*", ""));
             TableView<?> history = (TableView<?>) content(view, index).lookup("#draws-history");
             assertEquals(7, history.getItems().size());
+            return null;
+        });
+    }
+
+    private static void reviewGame(MainView view) throws Exception {
+        int index = 3;
+        String fen = "7k/8/8/8/8/8/8/2Q3K1 w - - 0 1";
+        String[] line = {"c1d1", "h8g8", "d1c1", "g8h8", "c1d1", "h8g8", "d1c1", "g8h8"};
+        ChessBoardPane pane = fx(() -> {
+            view.tabs().getSelectionModel().select(index);
+            ChessBoardPane board = view.panes().get(index).board();
+            board.loadLine(fen, line);
+            assertEquals(2, board.position().repetitionCount());
+            ((Button) content(view, index).lookup("#pst-first")).fire();
+            assertEquals(fen, board.position().toFen());
+            assertEquals(line.length, board.sanMoves().size(), "Review must retain the full game");
+            assertTrue(content(view, index).lookup("#pst-previous").isDisabled());
+            assertTrue(content(view, index).lookup("#pst-engine-move").isDisabled());
+            board.canvas().simulateMove(Move.parseSquare("c1"), Move.parseSquare("d1"));
+            board.engineMove();
+            assertEquals(0, board.currentPly(), "Review must not play moves");
+            ((Button) content(view, index).lookup("#pst-analyze")).fire();
+            return board;
+        });
+        awaitIdle(view, index, "pst");
+        fx(() -> {
+            assertEquals(0, pane.currentPly(), "Analyzing must not advance the game");
+            Board expected = Board.fromFen(fen);
+            for (String uci : line) {
+                expected.makeMove(expected.parseUci(uci));
+                ((Button) content(view, index).lookup("#pst-next")).fire();
+                assertEquals(expected.toFen(), pane.position().toFen());
+                assertEquals(expected.historySize(), pane.position().historySize());
+                assertEquals(expected.repetitionCount(), pane.position().repetitionCount());
+                assertFalse(pane.isThinking(), "Navigation must not trigger engine replies");
+            }
+            assertTrue(content(view, index).lookup("#pst-next").isDisabled());
+            ((Button) content(view, index).lookup("#pst-previous")).fire();
+            expected.unmakeMove();
+            assertEquals(expected.toFen(), pane.position().toFen());
+            ((Button) content(view, index).lookup("#pst-last")).fire();
+            assertEquals(2, pane.position().repetitionCount());
+            assertEquals(line.length, pane.sanMoves().size());
+            pane.loadFen("7k/8/8/8/8/8/8/2Q3K1 b - - 17 90");
+            assertEquals(0, pane.currentPly());
+            assertTrue(pane.sanMoves().isEmpty());
+            assertTrue(content(view, index).lookup("#pst-first").isDisabled());
+            assertTrue(content(view, index).lookup("#pst-last").isDisabled());
+            pane.loadLine(Board.startPosition().toFen(), "e2e4", "e7e5");
+            ((Button) content(view, index).lookup("#pst-previous")).fire();
+            javafx.scene.control.CheckBox replies =
+                    (javafx.scene.control.CheckBox) content(view, index).lookup("#pst-auto-reply");
+            replies.setSelected(false);
+            replies.setSelected(true);
+            assertFalse(pane.isThinking(), "Engine replies must remain paused while reviewing");
+            ((Button) content(view, index).lookup("#pst-last")).fire();
+            assertFalse(content(view, index).lookup("#pst-engine-move").isDisabled());
+            pane.canvas().simulateMove(Move.parseSquare("g1"), Move.parseSquare("f3"));
+            return null;
+        });
+        awaitIdle(view, index, "pst");
+        fx(() -> {
+            assertEquals(4, pane.currentPly(), "Play and automatic replies must resume at the end");
+            assertEquals("Nf3", pane.sanMoves().get(2));
+            assertEquals(4, pane.sanMoves().size());
+            return null;
+        });
+        CountDownLatch engineStarted = new CountDownLatch(1);
+        CountDownLatch releaseEngine = new CountDownLatch(1);
+        AtomicBoolean barrierDelivered = new AtomicBoolean();
+        fx(() -> {
+            pane.setEngine((position, stop) -> {
+                engineStarted.countDown();
+                try {
+                    if (!releaseEngine.await(15, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("Timed out waiting for review navigation");
+                    }
+                } catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("Interrupted during review test", error);
+                }
+                return position.parseUci("a2a3");
+            });
+            pane.engineMove();
+            return null;
+        });
+        try {
+            assertTrue(engineStarted.await(15, TimeUnit.SECONDS));
+            fx(() -> {
+                ((Button) content(view, index).lookup("#pst-previous")).fire();
+                assertEquals(3, pane.currentPly());
+                assertFalse(pane.isThinking(), "Navigation must cancel an in-flight engine move");
+                return null;
+            });
+        } finally {
+            releaseEngine.countDown();
+        }
+        fx(() -> {
+            pane.compute(stop -> 0, result -> barrierDelivered.set(true));
+            return null;
+        });
+        awaitIdle(view, index, "pst");
+        fx(() -> {
+            assertTrue(barrierDelivered.get());
+            assertEquals(3, pane.currentPly(), "Cancelled engine result must not change the reviewed position");
+            assertEquals(4, pane.sanMoves().size(), "Cancelled engine result must not append a move");
             return null;
         });
     }

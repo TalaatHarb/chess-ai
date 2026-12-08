@@ -45,6 +45,9 @@ final class IterativePane extends TechniquePane<SearchResult> {
     @Override
     protected SearchResult think(Board position, BooleanSupplier stop) {
         Platform.runLater(() -> {
+            if (!board.isCurrentComputation(stop)) {
+                return;
+            }
             table.getItems().clear();
             nodeSeries.getData().clear();
             timeSeries.getData().clear();
@@ -53,7 +56,11 @@ final class IterativePane extends TechniquePane<SearchResult> {
                 .timeLimitMs(time.getValue()).ordering(SearchConfig.Ordering.MVV_LVA)
                 .hashMoveFirst(bestFirst.isSelected());
         return new Search(config, new PstEvaluator(), null).run(position, stop,
-                iteration -> Platform.runLater(() -> addIteration(iteration)));
+                iteration -> Platform.runLater(() -> {
+                    if (board.isCurrentComputation(stop)) {
+                        addIteration(iteration);
+                    }
+                }));
     }
 
     private void addIteration(SearchResult.Iteration iteration) {

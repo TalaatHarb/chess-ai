@@ -41,7 +41,11 @@ abstract class TechniquePane<R> extends SplitPane implements AutoCloseable {
         analyze.disableProperty().bind(board.thinkingProperty());
         board.setEngine((position, stop) -> {
             R result = think(position, stop);
-            javafx.application.Platform.runLater(() -> display(result, position));
+            javafx.application.Platform.runLater(() -> {
+                if (board.isCurrentComputation(stop)) {
+                    display(result, position);
+                }
+            });
             return moveOf(result);
         });
         right.setPadding(new Insets(16, 20, 20, 16));

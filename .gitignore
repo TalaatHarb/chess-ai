@@ -25,6 +25,7 @@ replay_pid*
 
 # Maven and IDE output
 **/target/
+/dist/
 .idea/
 *.iml
 .classpath

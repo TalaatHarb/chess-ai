@@ -89,6 +89,9 @@ final class NnuePane extends TechniquePane<NnuePane.Result> {
 
     private NnueTrainer.Result trainNetwork(NnueTrainer.Config config, BooleanSupplier stop) {
         Platform.runLater(() -> {
+            if (!board.isCurrentComputation(stop)) {
+                return;
+            }
             loss.getData().clear();
             XYChart.Series<Number, Number> live = new XYChart.Series<>();
             live.setName("validation (live)");
@@ -97,6 +100,9 @@ final class NnuePane extends TechniquePane<NnuePane.Result> {
         });
         NnueTrainer.Result result = NnueTrainer.train(config, new TaperedEvaluator(), stop,
                 epoch -> Platform.runLater(() -> {
+                    if (!board.isCurrentComputation(stop)) {
+                        return;
+                    }
                     if (!loss.getData().isEmpty()) {
                         loss.getData().getFirst().getData().add(new XYChart.Data<>(epoch.epoch(), epoch.validationLoss()));
                     }

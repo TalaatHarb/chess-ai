@@ -48,18 +48,26 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
     private final ExecutorService executor;
     private final AtomicLong generation = new AtomicLong();
     private final ReadOnlyBooleanWrapper thinking = new ReadOnlyBooleanWrapper(false);
+    private final ReadOnlyBooleanWrapper reviewing = new ReadOnlyBooleanWrapper(false);
     private final List<Runnable> positionListeners = new ArrayList<>();
     private final List<String> sanMoves = new ArrayList<>();
+    private final List<Integer> moves = new ArrayList<>();
     private final BoardCanvas canvas = new BoardCanvas();
     private final Label status = new Label();
     private final TextArea moveList = new TextArea();
     private final TextField fen = new TextField();
+    private final Label reviewPosition = new Label();
+    private final Button first;
+    private final Button previous;
+    private final Button next;
+    private final Button last;
     private final CheckBox autoReply;
     private final String prefix;
     private AtomicBoolean stopFlag = new AtomicBoolean();
     private Board board = Board.startPosition();
     private Board start = Board.startPosition();
     private int humanColor = Piece.WHITE;
+    private int currentPly;
     private Engine engine;
 
     public ChessBoardPane(String prefix) {
@@ -86,9 +94,15 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
         autoReply = Ui.check(prefix + "-auto-reply", "Engine replies", true);
         autoReply.selectedProperty().addListener((o, was, now) -> maybeEngineMove());
         stop.disableProperty().bind(thinking.not());
-        engineMove.disableProperty().bind(thinking);
-        undo.disableProperty().bind(thinking);
+        engineMove.disableProperty().bind(thinking.or(reviewing));
+        undo.disableProperty().bind(thinking.or(reviewing));
         FlowPane buttons = new FlowPane(8, 8, white, black, flip, undo, engineMove, stop, autoReply);
+        first = Ui.button(prefix + "-first", "Start", () -> goToPly(0));
+        previous = Ui.button(prefix + "-previous", "Back", () -> goToPly(currentPly - 1));
+        next = Ui.button(prefix + "-next", "Forward", () -> goToPly(currentPly + 1));
+        last = Ui.button(prefix + "-last", "End", () -> goToPly(moves.size()));
+        reviewPosition.setId(prefix + "-review-position");
+        FlowPane navigation = new FlowPane(8, 8, first, previous, next, last, reviewPosition);
         fen.setId(prefix + "-fen");
         fen.setPromptText("FEN");
         HBox.setHgrow(fen, Priority.ALWAYS);
@@ -99,7 +113,7 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
         moveList.setWrapText(true);
         moveList.setPrefRowCount(3);
         moveList.setMinHeight(60);
-        getChildren().addAll(status, canvas, buttons, fenRow, moveList);
+        getChildren().addAll(status, canvas, buttons, navigation, fenRow, moveList);
         setMinWidth(320);
         refresh();
     }
@@ -127,6 +141,21 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
 
     public List<String> sanMoves() {
         return List.copyOf(sanMoves);
+    }
+
+    public int currentPly() {
+        return currentPly;
+    }
+
+    private record ComputationStop(AtomicBoolean flag, AtomicLong generation, long id) implements BooleanSupplier {
+        @Override
+        public boolean getAsBoolean() {
+            return flag.get() || generation.get() != id;
+        }
+    }
+
+    boolean isCurrentComputation(BooleanSupplier stop) {
+        return stop instanceof ComputationStop computation && generation.get() == computation.id();
     }
 
     public void addPositionListener(Runnable listener) {
@@ -168,15 +197,23 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
     /** Loads a FEN and replays UCI moves so the game history (and repetitions) are part of the position. */
     public void loadLine(String fenText, String... uciMoves) {
         Board loaded = Board.fromFen(fenText);
+        List<Integer> loadedMoves = new ArrayList<>();
+        List<String> loadedSan = new ArrayList<>();
+        Board initial = loaded.copy();
+        for (String uci : uciMoves) {
+            int move = loaded.parseUci(uci);
+            loadedSan.add(San.of(loaded, move));
+            loadedMoves.add(move);
+            loaded.makeMove(move);
+        }
         cancel();
-        start = loaded.copy();
+        start = initial;
         board = loaded;
         sanMoves.clear();
-        for (String uci : uciMoves) {
-            int move = board.parseUci(uci);
-            sanMoves.add(San.of(board, move));
-            board.makeMove(move);
-        }
+        sanMoves.addAll(loadedSan);
+        moves.clear();
+        moves.addAll(loadedMoves);
+        currentPly = moves.size();
         humanColor = board.sideToMove();
         canvas.setFlipped(humanColor == Piece.BLACK);
         canvas.setBoard(board);
@@ -188,12 +225,17 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
         start = position.copy();
         board = position;
         sanMoves.clear();
+        moves.clear();
+        currentPly = 0;
         canvas.setBoard(board);
         canvas.setArrows(List.of());
         refresh();
     }
 
     public void undo() {
+        if (currentPly != moves.size()) {
+            return;
+        }
         cancel();
         if (sanMoves.isEmpty()) {
             return;
@@ -201,7 +243,27 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
         do {
             board.unmakeMove();
             sanMoves.removeLast();
+            moves.removeLast();
+            currentPly--;
         } while (!sanMoves.isEmpty() && board.sideToMove() != humanColor);
+        canvas.setBoard(board);
+        canvas.setArrows(List.of());
+        refresh();
+    }
+
+    /** Reviews a recorded position without deleting moves or triggering an engine reply. */
+    public void goToPly(int ply) {
+        if (ply < 0 || ply > moves.size()) {
+            throw new IllegalArgumentException("Ply must be between 0 and " + moves.size());
+        }
+        cancel();
+        while (currentPly > ply) {
+            board.unmakeMove();
+            currentPly--;
+        }
+        while (currentPly < ply) {
+            board.makeMove(moves.get(currentPly++));
+        }
         canvas.setBoard(board);
         canvas.setArrows(List.of());
         refresh();
@@ -209,7 +271,7 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
 
     /** Lets the engine play for the side to move (even if that is the human's side). */
     public void engineMove() {
-        if (engine == null || thinking.get() || board.status().finished()) {
+        if (engine == null || thinking.get() || currentPly != moves.size() || board.status().finished()) {
             return;
         }
         Board snapshot = board.copy();
@@ -231,7 +293,7 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
         stopFlag = flag;
         thinking.set(true);
         refresh();
-        BooleanSupplier stop = () -> flag.get() || generation.get() != id;
+        BooleanSupplier stop = new ComputationStop(flag, generation, id);
         executor.submit(() -> {
             try {
                 T result = work.apply(stop);
@@ -264,7 +326,7 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
     }
 
     private void humanMove(int move) {
-        if (thinking.get() || !board.isLegal(move)) {
+        if (thinking.get() || currentPly != moves.size() || !board.isLegal(move)) {
             return;
         }
         play(move);
@@ -272,7 +334,9 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
 
     private void play(int move) {
         sanMoves.add(San.of(board, move));
+        moves.add(move);
         board.makeMove(move);
+        currentPly++;
         canvas.setBoard(board);
         canvas.setArrows(List.of());
         refresh();
@@ -280,16 +344,24 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
     }
 
     private void maybeEngineMove() {
-        if (autoReply.isSelected() && board.sideToMove() != humanColor && !thinking.get()
+        if (currentPly == moves.size() && autoReply.isSelected() && board.sideToMove() != humanColor && !thinking.get()
                 && !board.status().finished()) {
             engineMove();
         }
     }
 
     private void refresh() {
+        reviewing.set(currentPly != moves.size());
+        first.setDisable(currentPly == 0);
+        previous.setDisable(currentPly == 0);
+        next.setDisable(currentPly == moves.size());
+        last.setDisable(currentPly == moves.size());
+        reviewPosition.setText("Position " + currentPly + " / " + moves.size());
         GameStatus gameStatus = board.status();
         String side = board.sideToMove() == Piece.WHITE ? "White" : "Black";
-        if (gameStatus.finished()) {
+        if (reviewing.get() && !thinking.get()) {
+            status.setText("Reviewing: " + side + " to move - Analyze position, or return to End to play");
+        } else if (gameStatus.finished()) {
             status.setText(gameStatus.description());
         } else if (thinking.get()) {
             status.setText("Engine is thinking for " + side + "...");
@@ -297,7 +369,8 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
             String who = board.sideToMove() == humanColor ? "your move" : "engine's move";
             status.setText(side + " to move (" + who + ")" + (board.inCheck() ? " - check!" : ""));
         }
-        canvas.setInteractive(!thinking.get() && !gameStatus.finished() && board.sideToMove() == humanColor);
+        canvas.setInteractive(!reviewing.get() && !thinking.get() && !gameStatus.finished()
+                && board.sideToMove() == humanColor);
         fen.setText(board.toFen());
         moveList.setText(movesText());
         positionListeners.forEach(Runnable::run);

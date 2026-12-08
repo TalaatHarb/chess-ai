@@ -60,6 +60,10 @@ jobs:
           New-Item -ItemType Directory -Path dist | Out-Null
           Copy-Item "chess-ai/target/chess-ai-$env:VERSION-all.jar" "dist/chess-ai-$env:VERSION-$env:PLATFORM.jar"
           Copy-Item LICENSE dist/LICENSE.txt
+      - name: Build and verify Windows portable ZIP
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: .\.github\scripts\build-windows-portable.ps1 -Version $env:VERSION
       - uses: actions/upload-artifact@v4
         with:
           name: package-${{ matrix.platform }}
@@ -103,5 +107,5 @@ jobs:
           if ($env:RELEASE_TAG.Contains('-')) { $options += '--prerelease' }
           gh release create $env:RELEASE_TAG @files --verify-tag --generate-notes @options `
             --title "Chess AI Explorer $env:RELEASE_TAG" `
-            --notes 'Use the JAR matching your OS/architecture. Requires Java 21+ and a graphical desktop. Run java -jar <file>.jar. Linux requires GTK 3. See SHA256SUMS.txt for checksums.'
+            --notes 'Windows: extract the Windows-x64-portable.zip and run ChessAiExplorer\ChessAiExplorer.exe. Keep the entire folder together; Java is bundled and no installation is required. Alternatively, use the JAR matching your OS/architecture with Java 21+ and a graphical desktop: java -jar <file>.jar. Linux requires GTK 3. See SHA256SUMS.txt for checksums.'
           if ($LASTEXITCODE -ne 0) { throw 'GitHub release publishing failed.' }
