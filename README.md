@@ -63,6 +63,13 @@ On Linux/macOS, use `mvn -f chess-ai/pom.xml javafx:run`.
   positions are read-only: use **Analyze position** to inspect them, then return to
   **End** to continue playing. Navigation cancels any running search and never
   triggers an automatic engine reply.
+- Each board identifies the current opening from a curated built-in catalog.
+  When play leaves the catalog, it shows the **last known opening** and how many
+  plies ago it was reached; review navigation updates the label. Identification
+  also works for loaded FENs and move-order transpositions. It matches piece
+  placement, side to move, castling rights and en passant, ignoring move clocks.
+  This is a limited catalog of representative positions, not an exhaustive ECO
+  database; equivalent positions are labeled using the catalog's chosen name.
 - **Analyze position** runs the engine with the current configuration and fills the
   visualizations without moving. Arrows show the best move and principal variation.
 - Engines run on a background thread, so the UI stays responsive.
@@ -76,8 +83,14 @@ charts, changing tab boards/caches, or retraining networks. Train or analyze NNU
 first before selecting it for a match.
 
 Defaults are **10 games** and **200 half-moves per game**, both configurable.
-Colors alternate; use an even game count for equal color allocation. Games start
-from the supplied FEN (the standard start position by default). Search depths,
+Colors alternate; use an even game count for equal color allocation. Select an
+**Opening preset** to start from a named opening's displayed PGN line and resulting
+FEN, or enter a custom FEN (the default is the standard start position). Editing
+the FEN switches back to custom mode. Presets replay the full opening before
+engines start, preserving move history for draw detection and PGN review/export;
+the half-move limit counts only engine-played plies after the preset. A custom
+FEN cannot supply earlier repetition history. Presets do not force book moves:
+both engines choose all subsequent moves. Search depths,
 time budgets and feature switches come from the selected tabs. Live board and
 standings updates run separately from engine work. **Stop match** retains completed
 games and an unfinished current game; closing the window cancels the run.
@@ -92,6 +105,8 @@ including edits to the reviewed game's annotations. Each played move records
 the available White-perspective `[%eval ...]`, depth, nodes, time and SAN principal
 variation. Random/material engines have no search score, so none is invented.
 Game tags record players, captured settings, round, date and termination.
+Recognized games also include `ECO` and `Opening` for the latest catalog position
+reached, including after transpositions; unidentified games omit those tags.
 
 The displayed **relative Elo A - B** uses score
 `s = (wins + draws/2) / finishedGames` and `400 * log10(s / (1-s))`.
@@ -241,6 +256,8 @@ Unit tests cover the rules and engines:
   legal parallel results and independent NNUE accumulators
 - annotated PGN collections, comments/NAG round trips, color-swapped matches,
   natural endings versus unfinished games, cancellation/failures and relative Elo
+- legal opening presets, FEN and transposition identification, match history
+  preservation and opening-tagged PGN export
 - transposition tables, repetition and fifty-move draws
 - evaluator symmetry, tapered interpolation, NNUE incremental updates and training
 
@@ -341,6 +358,8 @@ explicit error; pondering and NNUE model loading are not implemented.
   comments/NAGs and atomic import
 - [x] Engine-vs-engine matches between all technique tabs, alternating colors,
   independent captured configurations, review/export and relative Elo estimation
+- [x] Curated opening-position identification and PGN-line match presets with
+  history-preservation, transposition recognition and ECO/Opening export tags
 
 **Easy**
 

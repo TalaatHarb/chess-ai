@@ -15,14 +15,24 @@ import net.talaatharb.chess.core.Move;
 import net.talaatharb.chess.core.Pgn;
 import net.talaatharb.chess.core.Piece;
 import net.talaatharb.chess.core.San;
+import net.talaatharb.chess.core.OpeningCatalog;
 
 public final class MatchRunner {
-    public record Config(int games, int maxPlies, String fen) {
+    public record Config(int games, int maxPlies, String fen, List<Integer> openingMoves) {
         public Config {
             if (games < 1 || games > 1000) throw new IllegalArgumentException("Games must be 1..1000");
             if (maxPlies < 1 || maxPlies > 1000) throw new IllegalArgumentException("Move limit must be 1..1000 plies");
             fen = Board.fromFen(fen).toFen();
+            openingMoves = List.copyOf(openingMoves);
+            Board board = Board.fromFen(fen);
+            for (int move : openingMoves) {
+                if (!board.isLegal(move)) throw new IllegalArgumentException("Illegal opening move at ply "
+                        + (board.historySize() + 1));
+                board.makeMove(move);
+            }
         }
+
+        public Config(int games, int maxPlies, String fen) { this(games, maxPlies, fen, List.of()); }
     }
 
     public record Decision(int move, Integer score, int depth, long nodes, long timeMs, List<Integer> pv) {
@@ -70,8 +80,10 @@ public final class MatchRunner {
             Engine aEngine = a.newGame.get();
             Engine bEngine = b.newGame.get();
             Board board = Board.fromFen(config.fen);
-            List<Integer> moves = new ArrayList<>();
-            List<Pgn.Annotation> annotations = new ArrayList<>();
+            List<Integer> moves = new ArrayList<>(config.openingMoves);
+            List<Pgn.Annotation> annotations = new ArrayList<>(
+                    java.util.Collections.nCopies(moves.size(), Pgn.Annotation.EMPTY));
+            moves.forEach(board::makeMove);
             String lastMove = "";
             Ending ending;
             while (true) {
@@ -81,7 +93,7 @@ public final class MatchRunner {
                             ? Ending.CHECKMATE : Ending.DRAW;
                     break;
                 }
-                if (moves.size() >= config.maxPlies) { ending = Ending.MOVE_LIMIT; break; }
+                if (moves.size() - config.openingMoves.size() >= config.maxPlies) { ending = Ending.MOVE_LIMIT; break; }
                 boolean aTurn = (board.sideToMove() == Piece.WHITE) == aWhite;
                 Decision decision;
                 try {
@@ -100,10 +112,10 @@ public final class MatchRunner {
                 moves.add(decision.move);
                 board.makeMove(decision.move);
                 if (listener != null) listener.accept(new Progress(number, moves.size(), board.toFen(), lastMove,
-                        game(a, b, config, number, aWhite, moves, annotations, "*", "in progress"), games));
+                        game(a, b, config, number, aWhite, board, moves, annotations, "*", "in progress"), games));
             }
             String result = ending == Ending.CHECKMATE || ending == Ending.DRAW ? Pgn.result(board) : "*";
-            Pgn.Game game = game(a, b, config, number, aWhite, moves, annotations, result, ending.toString());
+            Pgn.Game game = game(a, b, config, number, aWhite, board, moves, annotations, result, ending.toString());
             games.add(new Played(game, aWhite, ending));
             if (listener != null) listener.accept(new Progress(number, moves.size(), board.toFen(), lastMove, game, games));
             if (ending == Ending.STOPPED) return new Result(games, true);
@@ -112,7 +124,7 @@ public final class MatchRunner {
     }
 
     private static Pgn.Game game(Player a, Player b, Config config, int number, boolean aWhite,
-            List<Integer> moves, List<Pgn.Annotation> annotations, String result, String termination) {
+            Board board, List<Integer> moves, List<Pgn.Annotation> annotations, String result, String termination) {
         Map<String, String> tags = new LinkedHashMap<>();
         tags.put("Event", "Chess AI Explorer engine match");
         tags.put("Site", "Local");
@@ -124,6 +136,10 @@ public final class MatchRunner {
         tags.put("BlackSettings", aWhite ? b.settings : a.settings);
         tags.put("Termination", termination);
         tags.put("PlyCount", String.valueOf(moves.size()));
+        OpeningCatalog.identify(board).ifPresent(match -> {
+            tags.put("ECO", match.opening().eco());
+            tags.put("Opening", match.opening().name());
+        });
         return new Pgn.Game(config.fen, moves, tags, result, annotations, List.of());
     }
 

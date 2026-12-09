@@ -40,6 +40,7 @@ import net.talaatharb.chess.core.Move;
 import net.talaatharb.chess.core.Piece;
 import net.talaatharb.chess.core.San;
 import net.talaatharb.chess.core.Pgn;
+import net.talaatharb.chess.core.OpeningCatalog;
 
 /**
  * Reusable, self-contained playable chess board: the human plays one colour, a pluggable {@link Engine} the
@@ -65,6 +66,7 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
     private List<String> leadingComments = List.of();
     private final BoardCanvas canvas = new BoardCanvas();
     private final Label status = new Label();
+    private final Label opening = new Label();
     private final TextArea moveList = new TextArea();
     private final TextField fen = new TextField();
     private final Label reviewPosition = new Label();
@@ -98,6 +100,8 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
         status.setId(prefix + "-game-status");
         status.setFont(Font.font("System", FontWeight.BOLD, 14));
         status.setWrapText(true);
+        opening.setId(prefix + "-opening");
+        opening.setWrapText(true);
         Button white = Ui.button(prefix + "-new-white", "New game as White", () -> newGame(Piece.WHITE));
         Button black = Ui.button(prefix + "-new-black", "New game as Black", () -> newGame(Piece.BLACK));
         white.disableProperty().bind(readOnly);
@@ -137,7 +141,7 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
         moveList.setWrapText(true);
         moveList.setPrefRowCount(3);
         moveList.setMinHeight(60);
-        getChildren().addAll(status, canvas, buttons, navigation, fenRow, moveList);
+        getChildren().addAll(status, opening, canvas, buttons, navigation, fenRow, moveList);
         setMinWidth(320);
         refresh();
     }
@@ -485,6 +489,11 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
         next.setDisable(currentPly == moves.size());
         last.setDisable(currentPly == moves.size());
         reviewPosition.setText("Position " + currentPly + " / " + moves.size());
+        opening.setText(OpeningCatalog.identify(board).map(match -> {
+            String name = match.opening().eco() + " - " + match.opening().name();
+            return match.pliesAgo() == 0 ? "Opening: " + name : "Last known opening: " + name
+                    + " (" + match.pliesAgo() + (match.pliesAgo() == 1 ? " ply ago)" : " plies ago)");
+        }).orElse("Opening: not identified"));
         GameStatus gameStatus = board.status();
         String side = board.sideToMove() == Piece.WHITE ? "White" : "Black";
         if (reviewing.get() && !thinking.get()) {

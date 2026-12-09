@@ -25,12 +25,16 @@ import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
 import net.talaatharb.chess.core.Board;
 import net.talaatharb.chess.core.Pgn;
+import net.talaatharb.chess.core.OpeningCatalog;
 import net.talaatharb.chess.engine.MatchRunner;
 
 /** Match execution is independent of tab boards and their visualization computations. */
 final class MatchPane extends BorderPane implements AutoCloseable {
     private record Choice(int index, String name, TechniquePane<?> pane) {
         @Override public String toString() { return (index + 1) + ". " + name; }
+    }
+    private record OpeningChoice(OpeningCatalog.Opening opening) {
+        @Override public String toString() { return opening == null ? "Custom FEN / starting position" : opening.toString(); }
     }
 
     private static final Logger LOG = Logger.getLogger(MatchPane.class.getName());
@@ -40,6 +44,8 @@ final class MatchPane extends BorderPane implements AutoCloseable {
     private final Spinner<Integer> count = Ui.integer("match-count", 1, 1000, 10);
     private final Spinner<Integer> maxPlies = Ui.integer("match-max-plies", 1, 1000, 200);
     private final TextField fen = new TextField(Board.START_FEN);
+    private final ComboBox<OpeningChoice> openings = new ComboBox<>();
+    private final Label openingLine = Ui.value("match-opening-line");
     private final Label status = Ui.value("match-status");
     private final Label standings = Ui.value("match-elo");
     private final Label settings = Ui.value("match-settings");
@@ -57,6 +63,7 @@ final class MatchPane extends BorderPane implements AutoCloseable {
     private AtomicBoolean stop = new AtomicBoolean();
     private long generation;
     private boolean updatingSelection;
+    private boolean updatingOpening;
     private int selectedIndex = -1;
     private MatchRunner.Result result;
 
@@ -67,6 +74,30 @@ final class MatchPane extends BorderPane implements AutoCloseable {
         b = Ui.combo("match-b", choices.get(1), choices.toArray(Choice[]::new));
         fen.setId("match-start-fen");
         fen.setPrefColumnCount(40);
+        openings.setId("match-opening");
+        openings.setPrefWidth(400);
+        openings.getItems().add(new OpeningChoice(null));
+        OpeningCatalog.all().forEach(opening -> openings.getItems().add(new OpeningChoice(opening)));
+        openings.getSelectionModel().selectFirst();
+        openingLine.setText("Custom FEN has no preceding move history.");
+        openingLine.setWrapText(true);
+        openings.valueProperty().addListener((o, previous, choice) -> {
+            if (choice == null || updatingOpening) return;
+            if (choice.opening() == null) {
+                openingLine.setText("Custom FEN has no preceding move history.");
+            } else {
+                updatingOpening = true;
+                fen.setText(choice.opening().fen());
+                updatingOpening = false;
+                openingLine.setText("Opening line: " + choice.opening().pgn());
+            }
+        });
+        fen.textProperty().addListener((o, previous, value) -> {
+            if (!updatingOpening && openings.getValue() != null && openings.getValue().opening() != null
+                    && !openings.getValue().opening().fen().equals(value.trim())) {
+                openings.getSelectionModel().selectFirst();
+            }
+        });
         review.setReadOnly(true);
         selected.setId("match-selection");
         selected.setPrefWidth(480);
@@ -82,7 +113,7 @@ final class MatchPane extends BorderPane implements AutoCloseable {
         halt.disableProperty().bind(running.not());
         all.disableProperty().bind(running.or(hasGames.not()));
         one.disableProperty().bind(running.or(hasGames.not()));
-        for (javafx.scene.Node control : List.of(a, b, count, maxPlies, fen)) control.disableProperty().bind(running);
+        for (javafx.scene.Node control : List.of(a, b, count, maxPlies, fen, openings)) control.disableProperty().bind(running);
         standings.setWrapText(true);
         status.setWrapText(true);
         settings.setWrapText(true);
@@ -95,7 +126,8 @@ final class MatchPane extends BorderPane implements AutoCloseable {
                         + "positions and deterministic engines make this an educational estimate, not a rated result."),
                 Ui.controls(Ui.labeled("Engine A", a), Ui.labeled("Engine B", b)),
                 Ui.controls(Ui.labeled("Games", count), Ui.labeled("Max half-moves per game", maxPlies)),
-                Ui.labeled("Starting FEN", fen), Ui.controls(start, halt), captured, status, standings, table,
+                Ui.labeled("Opening preset", openings), openingLine, Ui.labeled("Starting FEN", fen),
+                Ui.controls(start, halt), captured, status, standings, table,
                 Ui.controls(Ui.labeled("Review game", selected)), Ui.controls(one, all));
         right.setPadding(new Insets(16));
         javafx.scene.control.SplitPane split = new javafx.scene.control.SplitPane(review,
@@ -114,7 +146,10 @@ final class MatchPane extends BorderPane implements AutoCloseable {
             if (a.getValue().pane.board().isThinking() || b.getValue().pane.board().isThinking()) {
                 throw new IllegalArgumentException("Stop the selected tabs' computations before matching");
             }
-            MatchRunner.Config config = new MatchRunner.Config(count.getValue(), maxPlies.getValue(), fen.getText().trim());
+            OpeningCatalog.Opening preset = openings.getValue().opening();
+            MatchRunner.Config config = preset == null
+                    ? new MatchRunner.Config(count.getValue(), maxPlies.getValue(), fen.getText().trim())
+                    : new MatchRunner.Config(count.getValue(), maxPlies.getValue(), Board.START_FEN, preset.moves());
             MatchRunner.Player playerA = a.getValue().pane.matchPlayer();
             MatchRunner.Player playerB = b.getValue().pane.matchPlayer();
             long id = ++generation;

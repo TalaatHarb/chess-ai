@@ -118,6 +118,7 @@ class ChessAiSmokeTest {
             pgnInterchange(view.get());
             drawAwareness(view.get());
             annotatedCollections(view.get());
+            openingReview(view.get());
             engineMatches(view.get());
             assertNull(uncaught.get(), () -> "Uncaught JavaFX error: " + uncaught.get());
         } finally {
@@ -242,7 +243,33 @@ class ChessAiSmokeTest {
             assertEquals("Material counting", Pgn.parse(match.exportSelectedPgn()).tags().get("White"));
             assertTrue(match.review().lookup("#match-review-engine-move").isDisabled());
             assertTrue(match.review().lookup("#match-review-new-white").isDisabled());
+            @SuppressWarnings("unchecked")
+            ComboBox<Object> openings = (ComboBox<Object>) match.lookup("#match-opening");
+            Object italian = openings.getItems().stream().filter(item -> item.toString().contains("Italian Game"))
+                    .findFirst().orElseThrow();
+            openings.getSelectionModel().select(italian);
+            assertTrue(((Label) match.lookup("#match-opening-line")).getText().contains("Bc4"));
+            assertNotEquals(Board.START_FEN, ((TextField) match.lookup("#match-start-fen")).getText());
+            integer(match, "match-count", 1);
+            integer(match, "match-max-plies", 1);
+            match.startMatch();
+            assertTrue(match.isRunning());
+            return null;
+        });
+        awaitMatch(match);
+        fx(() -> {
+            Pgn.Game game = Pgn.parse(match.exportSelectedPgn());
+            assertEquals(6, game.moves().size());
+            assertEquals("C50", game.tags().get("ECO"));
+            assertEquals("Italian Game", game.tags().get("Opening"));
+            assertEquals(Board.START_FEN, game.fen());
+            match.review().goToPly(5);
+            assertTrue(((Label) match.lookup("#match-review-opening")).getText().contains("Italian Game"));
             saveScreenshot(match.snapshot(null, null), "engine-matches.png");
+            @SuppressWarnings("unchecked")
+            ComboBox<Object> openings = (ComboBox<Object>) match.lookup("#match-opening");
+            ((TextField) match.lookup("#match-start-fen")).setText(Board.START_FEN);
+            assertEquals(0, openings.getSelectionModel().getSelectedIndex());
             integer(match, "match-count", 1000);
             integer(match, "match-max-plies", 1000);
             ((TextField) match.lookup("#match-start-fen")).setText(Board.START_FEN);
@@ -255,6 +282,25 @@ class ChessAiSmokeTest {
             assertTrue(match.result().stopped());
             assertTrue(match.result().elo().isEmpty());
             ((Stage) match.getScene().getWindow()).hide();
+            return null;
+        });
+    }
+
+    private static void openingReview(MainView view) throws Exception {
+        int index = List.of(PREFIXES).indexOf("pst");
+        fx(() -> {
+            ChessBoardPane board = view.panes().get(index).board();
+            board.loadLine(Board.START_FEN, "e2e4", "e7e5", "g1f3", "b8c6", "f1c4", "g8f6");
+            Label opening = (Label) board.lookup("#pst-opening");
+            assertTrue(opening.getText().contains("Last known opening: C50 - Italian Game"));
+            board.goToPly(5);
+            assertEquals("Opening: C50 - Italian Game", opening.getText());
+            board.goToPly(1);
+            assertEquals("Opening: B00 - King's Pawn Opening", opening.getText());
+            board.goToPly(0);
+            assertEquals("Opening: not identified", opening.getText());
+            board.loadFen("rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2");
+            assertEquals("Opening: C20 - King's Pawn Game", opening.getText());
             return null;
         });
     }

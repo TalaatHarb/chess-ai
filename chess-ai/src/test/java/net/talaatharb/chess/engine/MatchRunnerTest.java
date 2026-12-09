@@ -8,9 +8,55 @@ import java.util.concurrent.atomic.AtomicInteger;
 import net.talaatharb.chess.core.Board;
 import net.talaatharb.chess.core.Move;
 import net.talaatharb.chess.core.Pgn;
+import net.talaatharb.chess.core.OpeningCatalog;
 import org.junit.jupiter.api.Test;
 
 class MatchRunnerTest {
+    @Test
+    void openingPresetPreservesHistoryAndExportsFullLineAndOpeningTags() {
+        OpeningCatalog.Opening opening = OpeningCatalog.all().stream()
+                .filter(item -> item.name().equals("Italian Game")).findFirst().orElseThrow();
+        AtomicInteger historySeen = new AtomicInteger();
+        MatchRunner.Player player = new MatchRunner.Player("Recorder", "", () -> (board, stop) -> {
+            assertEquals(opening.fen(), board.toFen());
+            historySeen.set(board.historySize());
+            return MatchRunner.Decision.move(board.legalMoves().get(0));
+        });
+        MatchRunner.Config config = new MatchRunner.Config(2, 1, Board.START_FEN, opening.moves());
+        MatchRunner.Result result = MatchRunner.run(player, player, config, () -> false, null);
+        assertEquals(opening.moves().size(), historySeen.get());
+        for (MatchRunner.Played played : result.games()) {
+            Pgn.Game game = played.game();
+            assertEquals(opening.moves(), game.moves().subList(0, opening.moves().size()));
+            assertEquals(opening.moves().size() + 1, game.moves().size());
+            assertEquals("C50", game.tags().get("ECO"));
+            assertEquals("Italian Game", game.tags().get("Opening"));
+            assertEquals(Board.START_FEN, game.fen());
+            assertEquals(Pgn.Annotation.EMPTY, game.annotations().getFirst());
+            assertEquals(game.moves(), Pgn.parse(Pgn.write(game)).moves());
+        }
+        assertThrows(IllegalArgumentException.class, () -> new MatchRunner.Config(1, 1,
+                Board.START_FEN, List.of(Move.NONE)));
+    }
+
+    @Test
+    void startingLineRetainsRepetitionForRulesAndIsNotCountedAgainstMoveLimit() {
+        Board board = Board.startPosition();
+        for (String uci : new String[] {"g1f3", "g8f6", "f3g1", "f6g8",
+                "g1f3", "g8f6", "f3g1", "f6g8"}) board.makeMove(board.parseUci(uci));
+        List<Integer> line = java.util.stream.IntStream.range(0, board.historySize())
+                .mapToObj(board::historyMove).toList();
+        MatchRunner.Player never = new MatchRunner.Player("Unexpected", "", () -> (position, stop) -> {
+            fail("Threefold must end the game before an engine moves");
+            return MatchRunner.Decision.move(Move.NONE);
+        });
+        MatchRunner.Result result = MatchRunner.run(never, never,
+                new MatchRunner.Config(1, 1, Board.START_FEN, line), () -> false, null);
+        assertEquals(MatchRunner.Ending.DRAW, result.games().getFirst().ending());
+        assertEquals("1/2-1/2", result.games().getFirst().game().result());
+        assertEquals(line, Pgn.parse(Pgn.write(result.games().getFirst().game())).moves());
+    }
+
     private static MatchRunner.Player search(String name, AtomicInteger created) {
         return new MatchRunner.Player(name, "depth 2 material", () -> {
             created.incrementAndGet();
