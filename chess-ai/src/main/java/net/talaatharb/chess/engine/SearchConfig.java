@@ -48,6 +48,12 @@ public final class SearchConfig {
     private boolean principalVariationSearch;
     private boolean aspirationWindows;
     private boolean nullMovePruning;
+    private boolean lateMoveReductions;
+    private boolean futilityPruning;
+    private boolean seeOrdering;
+    private boolean seePruning;
+    private boolean checkExtensions;
+    private boolean mateDistancePruning;
     private int aspirationWindow = 25;
 
     public Algorithm algorithm() {
@@ -212,5 +218,30 @@ public final class SearchConfig {
         if (value < 1 || value > 10_000) throw new IllegalArgumentException("Aspiration window must be 1..10000 cp");
         aspirationWindow = value;
         return this;
+    }
+
+    public boolean lateMoveReductions() { return lateMoveReductions; }
+    public SearchConfig lateMoveReductions(boolean value) { lateMoveReductions = value; return this; }
+    public boolean futilityPruning() { return futilityPruning; }
+    public SearchConfig futilityPruning(boolean value) { futilityPruning = value; return this; }
+    public boolean seeOrdering() { return seeOrdering; }
+    public SearchConfig seeOrdering(boolean value) { seeOrdering = value; return this; }
+    public boolean seePruning() { return seePruning; }
+    public SearchConfig seePruning(boolean value) { seePruning = value; return this; }
+    public boolean checkExtensions() { return checkExtensions; }
+    public SearchConfig checkExtensions(boolean value) { checkExtensions = value; return this; }
+    public boolean mateDistancePruning() { return mateDistancePruning; }
+    public SearchConfig mateDistancePruning(boolean value) { mateDistancePruning = value; return this; }
+
+    public SearchConfig copy() {
+        return new SearchConfig().algorithm(algorithm).depth(depth).ordering(ordering)
+                .iterativeDeepening(iterativeDeepening).timeLimitMs(timeLimitMs).quiescence(quiescence)
+                .historyAware(historyAware).contempt(contempt).hashMoveFirst(hashMoveFirst).treePlies(treePlies)
+                .exactRootScores(exactRootScores).killerMoves(killerMoves).historyHeuristic(historyHeuristic)
+                .principalVariationSearch(principalVariationSearch).aspirationWindows(aspirationWindows)
+                .aspirationWindow(aspirationWindow).nullMovePruning(nullMovePruning)
+                .lateMoveReductions(lateMoveReductions).futilityPruning(futilityPruning)
+                .seeOrdering(seeOrdering).seePruning(seePruning).checkExtensions(checkExtensions)
+                .mateDistancePruning(mateDistancePruning);
     }
 }

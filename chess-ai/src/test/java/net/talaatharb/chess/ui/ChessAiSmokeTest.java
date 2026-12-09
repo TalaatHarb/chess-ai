@@ -29,13 +29,15 @@ import javafx.stage.Stage;
 import javafx.stage.Window;
 import net.talaatharb.chess.core.Move;
 import net.talaatharb.chess.core.Board;
+import net.talaatharb.chess.core.Pgn;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
 @EnabledIfSystemProperty(named = "javafx.smoke", matches = "true")
 class ChessAiSmokeTest {
     private static final String[] PREFIXES = {"random", "material", "ordering", "pst", "minimax", "alphabeta",
-            "iterative", "quiescence", "heuristics", "pvs", "null", "tt", "draws", "tapered", "nnue"};
+            "iterative", "quiescence", "heuristics", "pvs", "null", "refinements", "see", "tt", "draws", "smp",
+            "tapered", "nnue"};
 
     @Test
     void everyTabAnalyzesAndPlays() throws Exception {
@@ -71,6 +73,11 @@ class ChessAiSmokeTest {
                     assertNotNull(content.lookup("#" + prefix + "-board"), prefix);
                     assertTrue(content.lookup("#" + prefix + "-board").getLayoutBounds().getWidth() > 250, prefix);
                     assertControlAlignment(content);
+                    if (prefix.equals("refinements")) {
+                        ((Button) content.lookup("#refinements-middlegame")).fire();
+                    } else if (prefix.equals("see")) {
+                        ((Button) content.lookup("#see-exchange-position")).fire();
+                    }
                     Button analyze = (Button) content.lookup("#" + prefix + "-analyze");
                     assertNotNull(analyze, prefix);
                     analyze.fire();
@@ -82,6 +89,14 @@ class ChessAiSmokeTest {
                     String status = ((Label) content.lookup("#" + prefix + "-status")).getText();
                     assertFalse(status.contains("error"), prefix + ": " + status);
                     assertTrue(hasData(content), "No visualisation data in " + prefix);
+                    if (prefix.equals("see")) {
+                        TableView<?> table = (TableView<?>) content.lookup("#see-exchanges");
+                        assertTrue(table.getItems().contains(List.of("Qxd5", "-800", "losing")));
+                    } else if (prefix.equals("smp")) {
+                        assertEquals(2, ((TableView<?>) content.lookup("#smp-workers")).getItems().size());
+                    } else if (prefix.equals("refinements")) {
+                        assertEquals(2, ((TableView<?>) content.lookup("#refinements-comparison")).getItems().size());
+                    }
                     assertTrue(Window.getWindows().stream().noneMatch(w -> w != stage.get() && w.isShowing()),
                             "Unexpected dialog in " + prefix);
                     WritableImage image = view.get().snapshot(null, null);
@@ -95,6 +110,8 @@ class ChessAiSmokeTest {
             heuristicOrdering(view.get());
             pvsAndAspiration(view.get());
             nullMovePruning(view.get());
+            finalSearchTabsPlayAndReview(view.get());
+            pgnInterchange(view.get());
             drawAwareness(view.get());
             assertNull(uncaught.get(), () -> "Uncaught JavaFX error: " + uncaught.get());
         } finally {
@@ -153,6 +170,34 @@ class ChessAiSmokeTest {
             assertEquals(1, board.sanMoves().size());
             return null;
         });
+    }
+
+    private static void finalSearchTabsPlayAndReview(MainView view) throws Exception {
+        for (String prefix : new String[] {"refinements", "see", "smp"}) {
+            int index = List.of(PREFIXES).indexOf(prefix);
+            fx(() -> {
+                view.tabs().getSelectionModel().select(index);
+                ((Button) content(view, index).lookup("#" + prefix + "-new-black")).fire();
+                return null;
+            });
+            awaitIdle(view, index, prefix);
+            fx(() -> {
+                ChessBoardPane board = view.panes().get(index).board();
+                assertEquals(1, board.currentPly(), "New search technique must open as White: " + prefix);
+                assertEquals(1, board.position().sideToMove());
+                ((Button) content(view, index).lookup("#" + prefix + "-first")).fire();
+                ((Button) content(view, index).lookup("#" + prefix + "-analyze")).fire();
+                return null;
+            });
+            awaitIdle(view, index, prefix);
+            fx(() -> {
+                ChessBoardPane board = view.panes().get(index).board();
+                assertEquals(0, board.currentPly(), "Analyzing historical positions must not play: " + prefix);
+                assertEquals(1, board.sanMoves().size());
+                assertFalse(((Label) content(view, index).lookup("#" + prefix + "-status")).getText().contains("error"));
+                return null;
+            });
+        }
     }
 
     private static void drawAwareness(MainView view) throws Exception {
@@ -389,6 +434,32 @@ class ChessAiSmokeTest {
         awaitIdle(view, index, "null");
         fx(() -> {
             assertEquals(1, view.panes().get(index).board().sanMoves().size(), "Null-move engine must play as White");
+            return null;
+        });
+    }
+
+    private static void pgnInterchange(MainView view) throws Exception {
+        int index = List.of(PREFIXES).indexOf("pst");
+        fx(() -> {
+            view.tabs().getSelectionModel().select(index);
+            ChessBoardPane board = view.panes().get(index).board();
+            assertNotNull(content(view, index).lookup("#pst-import-pgn"));
+            assertNotNull(content(view, index).lookup("#pst-export-pgn"));
+            String pgn = "[Event \"Review test\"]\n[Result \"1/2-1/2\"]\n"
+                    + "1.Nf3 Nf6 2.Ng1 Ng8 3.Nf3 Nf6 4.Ng1 Ng8 1/2-1/2";
+            board.importPgn(pgn);
+            assertEquals(0, board.currentPly(), "Imported games open at the beginning for review");
+            assertEquals(8, board.sanMoves().size());
+            assertFalse(board.isThinking());
+            Pgn.Game exported = Pgn.parse(board.exportPgn());
+            assertEquals(8, exported.moves().size(), "Export while reviewing must include the whole game");
+            assertEquals("Review test", exported.tags().get("Event"));
+            assertEquals("1/2-1/2", exported.result());
+            board.goToPly(8);
+            assertEquals(2, board.position().repetitionCount());
+            String before = board.exportPgn();
+            assertThrows(IllegalArgumentException.class, () -> board.importPgn("1.e5 *"));
+            assertEquals(before, board.exportPgn(), "Invalid PGN must not destroy the recorded game");
             return null;
         });
     }

@@ -1,6 +1,6 @@
 # Chess AI Explorer
 
-A JavaFX desktop laboratory for learning how chess engines think. Fifteen vertical
+A JavaFX desktop laboratory for learning how chess engines think. Eighteen vertical
 tabs progress from a random mover to a small NNUE-style neural network. Every tab
 puts a **playable board on the left**: play White or Black against that technique.
 On the right are the engine's **configuration and visualizations of its thinking**.
@@ -20,10 +20,13 @@ chess libraries.
 | 9 | Hard | Killer moves & history | Two quiet refutations per search ply plus bounded, depth-weighted, side-specific move history | Four-way node/cutoff comparison, learned killer and history tables, middlegame preset |
 | 10 | Hard | PVS & aspiration windows | Scout later moves, re-search improvements, and widen failed root windows around the previous iteration's score | Four-way strategy comparison, scout/re-search counters, fail-low/high window attempts |
 | 11 | Hard | Null-move pruning | Selective reduced-depth pass probes at eligible alpha-beta nodes, with guards against common failure cases | Baseline vs pruning nodes and scores, probe/cutoff counts, marked search tree, endgame preset |
-| 12 | Hard | Transposition table | Zobrist hashing, EXACT/LOWER/UPPER bounds, depth-preferred replacement, collision detection | Zobrist key breakdown, hits/cutoffs/collisions, bound pie, fill bar |
-| 13 | Hard | Draws & repetition | Game history plus halfmove clock: threefold repetition and fifty-move rule inside the search, never mixed with cached TT scores | Repetition and fifty-move presets, history table, fifty-move progress, exact root scores |
-| 14 | Hard | Tapered evaluation | Middlegame/endgame blend by phase, with king safety, pawn structure and mobility | Phase bar, MG/EG/tapered term chart, tunable weights |
-| 15 | Hard | Neural network (NNUE) | 768 sparse inputs, incremental accumulator, clipped ReLU; trained by distilling the tapered evaluator on self-play positions | Live training loss, prediction scatter, neuron weight heatmaps, activations |
+| 12 | Hard | LMR, futility & extensions | Late quiet-move reductions with full-depth re-search, shallow futility skips, bounded check extensions, mate-distance bounds | Independent feature switches, baseline comparison, counters, marked tree, mate preset |
+| 13 | Hard | Static exchange evaluation | Legal least-valuable-attacker exchanges, SEE capture ordering and optional losing-capture quiescence filtering | Capture/promotion gains, poisoned-pawn preset, baseline/counter comparison |
+| 14 | Hard | Transposition table | Zobrist hashing, EXACT/LOWER/UPPER bounds, depth-preferred replacement, collision detection | Zobrist key breakdown, hits/cutoffs/collisions, bound pie, fill bar |
+| 15 | Hard | Draws & repetition | Game history plus halfmove clock: threefold repetition and fifty-move rule inside the search, never mixed with cached TT scores | Repetition and fifty-move presets, history table, fifty-move progress, exact root scores |
+| 16 | Hard | Lazy SMP | Independent workers with diversified root ordering and a coherent shared TT; primary worker selects the move | Worker depths/moves/nodes, primary vs total work, single-worker timing comparison |
+| 17 | Hard | Tapered evaluation | Middlegame/endgame blend by phase, with king safety, pawn structure and mobility | Phase bar, MG/EG/tapered term chart, tunable weights |
+| 18 | Hard | Neural network (NNUE) | 768 sparse inputs, incremental accumulator, clipped ReLU; trained by distilling the tapered evaluator on self-play positions | Live training loss, prediction scatter, neuron weight heatmaps, activations |
 
 ## Run
 
@@ -45,6 +48,11 @@ On Linux/macOS, use `mvn -f chess-ai/pom.xml javafx:run`.
   move for the side to move. **Stop** ends a long search early, keeping the best
   move found so far.
 - **Undo** takes back to your previous turn. Load any position with **Load FEN**.
+- **Import PGN / Export PGN** open or save a UTF-8 game file. Import starts at the
+  beginning for review; export always saves the entire recorded game, even while
+  viewing an earlier position. Tags, starting FEN and the result are preserved.
+  Import accepts one mainline game, ignoring comments, NAGs and nested variations;
+  export does not preserve those annotations. Invalid imports leave the game intact.
 - **Start / Back / Forward / End** navigate the recorded game one half-move at a
   time, showing the current position number without deleting any moves. Historical
   positions are read-only: use **Analyze position** to inspect them, then return to
@@ -84,6 +92,36 @@ differ from full alpha-beta. Even an unstarred root score is only exact for the
 selective search when enabled. Other tabs remain unchanged; enable it explicitly
 with `SearchConfig.nullMovePruning(true)`.
 
+The **LMR, futility & extensions** tab finishes the search-horizon techniques.
+LMR reduces sufficiently late quiet non-checking moves by one ply at non-PV nodes,
+then searches the full depth if the reduced result improves alpha. Futility uses
+150 centipawns per remaining ply at depths one and two; it never skips the first
+searched legal move, tactical moves, checks, evasions or mate windows.
+Both are selective and can change scores. Check extensions add at most two plies
+per path (including a checked root); they disable TT probing/storage because the
+remaining extension budget is path-dependent. Mate-distance pruning tightens
+alpha/beta without changing the mate score. All four switches default off:
+`lateMoveReductions`, `futilityPruning`, `checkExtensions`, `mateDistancePruning`.
+
+The **Static exchange evaluation** tab follows legal least-valuable attackers on
+one target square, including x-rays, pins, king safety, en passant and promotions.
+Either side may decline the next recapture. This readable implementation uses
+board copies and legal move generation rather than optimized bitboard SEE.
+`seeOrdering` is only move ordering; `seePruning` selectively skips losing
+quiescence captures, never checking captures, evasions or promotions. A local
+exchange estimate is not a tactical proof, so filtering can miss sacrifices.
+Both switches default off.
+
+The **Lazy SMP** tab uses `LazySmp.run` with 1-8 workers. Every worker gets a board,
+forked evaluator, PV arrays and ordering tables; helper root ordering is rotated.
+Atomic full-entry TT snapshots and locked replacement avoid torn cache entries,
+while probe/store statistics remain worker-local. Only the primary worker selects
+the played move and streams iterations; helpers stop when it finishes, and every
+worker is joined before returning. Failures propagate rather than becoming
+successful analysis. Worker node totals count all work, not a promised speedup:
+scheduling, cache contention and redundant searches can make more threads slower
+and can alter tie-breaking. Comparison runs use fresh equal-sized tables.
+
 ## Screenshots
 
 ### Easy
@@ -105,10 +143,13 @@ with `SearchConfig.nullMovePruning(true)`.
 ![Killer moves and history](img/09-heuristics.png)
 ![PVS and aspiration windows](img/10-pvs.png)
 ![Null-move pruning](img/11-null.png)
-![Transposition table](img/12-tt.png)
-![Draws and repetition](img/13-draws.png)
-![Tapered evaluation](img/14-tapered.png)
-![Neural network evaluation](img/15-nnue.png)
+![LMR, futility and extensions](img/12-refinements.png)
+![Static exchange evaluation](img/13-see.png)
+![Transposition table](img/14-tt.png)
+![Draws and repetition](img/15-draws.png)
+![Lazy SMP](img/16-smp.png)
+![Tapered evaluation](img/17-tapered.png)
+![Neural network evaluation](img/18-nnue.png)
 
 ## Build and verify
 
@@ -151,6 +192,10 @@ Unit tests cover the rules and engines:
   window bounds, exact-root mode, cancellation, TT/quiescence/draw/mate interactions
 - null-move probe isolation, en-passant and hash handling, low-material and
   fifty-move safeguards, NNUE accumulators, and measurable pruning
+- LMR reductions/re-searches, futility safeguards, legal exchange sequences,
+  SEE ordering/filtering, bounded check extensions and mate-distance equivalence
+- coherent shared-cache replacement under collisions, worker cancellation/failure,
+  legal parallel results and independent NNUE accumulators
 - transposition tables, repetition and fifty-move draws
 - evaluator symmetry, tapered interpolation, NNUE incremental updates and training
 
@@ -199,6 +244,40 @@ build, tests and coverage on `ubuntu-24.04`, `windows-2022` and `macos-15` (ARM6
 A tag such as `v0.1.0` builds all platforms before publishing a GitHub release;
 `v0.1.0-rc.1` creates a prerelease.
 
+## UCI protocol
+
+The launcher also supports a headless stdin/stdout engine mode:
+
+```powershell
+java -jar chess-ai\target\chess-ai-0.0.1-SNAPSHOT-all.jar --uci
+```
+
+Configure an external GUI to run this command (Java 21+ is required for the JAR).
+No JavaFX window opens in UCI mode. A minimal session is:
+
+```text
+uci
+isready
+ucinewgame
+position startpos moves e2e4 e7e5
+go depth 5
+```
+
+The engine emits `uciok`, `readyok`, iteration `info` and `bestmove`. Supported
+commands include `position startpos` or `position fen <six FEN fields>`, optional
+UCI moves, `go depth`, `go movetime`, clock limits (`wtime`, `btime`, `winc`, `binc`,
+`movestogo`), `go infinite`, `stop` and `quit`. Input remains responsive during
+search. Infinite analysis waits for `stop`, even if search finishes early.
+Options: Hash (1-256 MB, rounded down with headroom), Material/PST/Tapered
+evaluation, PVS, killer moves, history ordering, null-move pruning and Clear Hash.
+The remaining search switches are `LMR`, `Futility`, `SEEOrdering`, `SEEPruning`,
+`CheckExtensions` and `MateDistance` (all default false); `Threads` selects 1-8
+workers (default 1). Parallel final `info nodes` includes all workers' work;
+iteration messages report the primary search, and `info string worker` lines
+summarize individual workers.
+Unsupported limits such as `ponder`, `searchmoves`, `nodes` and `mate` report an
+explicit error; pondering and NNUE model loading are not implemented.
+
 ## Roadmap
 
 ### Implemented
@@ -209,6 +288,9 @@ A tag such as `v0.1.0` builds all platforms before publishing a GitHub release;
 - [x] Reusable playable board component, playable as White or Black, in every tab
 - [x] Start/back/forward/end game review with historical-position analysis
 - [x] Windows portable release with executable and bundled Java runtime
+- [x] Headless UCI protocol: asynchronous search, position history, clock/depth
+  limits, stop/quit and configurable evaluation/search options
+- [x] PGN mainline import/export with tags, FEN, results and review navigation
 
 **Easy**
 
@@ -231,6 +313,11 @@ A tag such as `v0.1.0` builds all platforms before publishing a GitHub release;
 - [x] Principal variation search and aspiration windows: null-window scouts,
   full re-search on improvement, widening retries and completed-depth preservation
 - [x] Null-move pruning: guarded synthetic-pass probes and comparison visualization
+- [x] Late move reductions (LMR) with full-depth re-search and guarded futility pruning
+- [x] Legal static exchange evaluation (SEE) for ordering and quiescence pruning
+- [x] Bounded check extensions and mate-distance pruning
+- [x] Lazy SMP multithreaded search with coherent shared TT, isolated worker
+  state, cancellation and worker visualization
 - [x] Transposition table with Zobrist hashing (pieces, side to move, castling, en
   passant), EXACT/LOWER/UPPER bounds, depth checks, collision detection and mate-score
   ply adjustment
@@ -243,13 +330,6 @@ A tag such as `v0.1.0` builds all platforms before publishing a GitHub release;
 
 ### Next
 
-**Search**
-
-- [ ] Late move reductions (LMR) and futility pruning
-- [ ] Static exchange evaluation (SEE) for ordering and quiescence pruning
-- [ ] Check extensions and mate-distance pruning
-- [ ] Lazy SMP multithreaded search
-
 **Evaluation**
 
 - [ ] Texel tuning of hand-crafted weights from game results
@@ -260,9 +340,8 @@ A tag such as `v0.1.0` builds all platforms before publishing a GitHub release;
 **Knowledge and tooling**
 
 - [ ] Opening book (Polyglot) and Syzygy endgame tablebases
-- [ ] UCI protocol, so the engines run in other GUIs and tournaments
 - [ ] Engine-vs-engine matches between tabs with Elo estimation
-- [ ] PGN import/export and game clock
+- [ ] Game clock, annotated PGN export and multi-game PGN selection
 
 ## Educational scope
 

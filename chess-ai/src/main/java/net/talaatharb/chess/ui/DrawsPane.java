@@ -40,7 +40,7 @@ final class DrawsPane extends TechniquePane<SearchResult> {
     private final BarChart<String, Number> scores = Ui.barChart("draws-scores", "Root move scores", "pawns");
 
     DrawsPane() {
-        super("draws", "13. History-aware draws & repetition",
+        super("draws", "15. History-aware draws & repetition",
                 "Search must know the game history: a position seen twice before is a threefold repetition and "
                         + "100 plies without a capture or pawn move is a draw by the fifty-move rule. Repetitions "
                         + "inside the search path are scored as draws immediately. The transposition table is "

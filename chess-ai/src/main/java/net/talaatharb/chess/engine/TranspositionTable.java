@@ -1,6 +1,7 @@
 package net.talaatharb.chess.engine;
 
 import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Fixed-size hash table indexed by the low bits of the Zobrist key. Each slot stores the full 64-bit
@@ -19,7 +20,10 @@ public final class TranspositionTable {
     private final byte[] depths;
     /** 0 = empty, otherwise 1 + bound flag. */
     private final byte[] states;
-    private int used;
+    private final AtomicInteger used;
+    private final Object lock;
+
+    public record Entry(int move, int score, int depth, int bound) {}
 
     /** Counters for the current search; reset by {@link #resetStats()}. */
     public static final class Stats {
@@ -68,6 +72,33 @@ public final class TranspositionTable {
         scores = new int[size];
         depths = new byte[size];
         states = new byte[size];
+        used = new AtomicInteger();
+        lock = new Object();
+    }
+
+    private TranspositionTable(TranspositionTable shared) {
+        bits = shared.bits;
+        mask = shared.mask;
+        keys = shared.keys;
+        moves = shared.moves;
+        scores = shared.scores;
+        depths = shared.depths;
+        states = shared.states;
+        used = shared.used;
+        lock = shared.lock;
+    }
+
+    /** Shares entries, but keeps probe/store statistics local to the calling worker. */
+    public TranspositionTable fork() {
+        return new TranspositionTable(this);
+    }
+
+    /** Copies the entire entry under one lock so replacement cannot tear a probe's fields. */
+    public Entry lookup(long key) {
+        synchronized (lock) {
+            int slot = probe(key);
+            return slot < 0 ? null : new Entry(moves[slot], scores[slot], depths[slot], states[slot] - 1);
+        }
     }
 
     public int bits() {
@@ -79,7 +110,7 @@ public final class TranspositionTable {
     }
 
     public int used() {
-        return used;
+        return used.get();
     }
 
     public Stats stats() {
@@ -91,10 +122,12 @@ public final class TranspositionTable {
     }
 
     public void clear() {
-        Arrays.fill(keys, 0);
-        Arrays.fill(states, (byte) 0);
-        used = 0;
-        resetStats();
+        synchronized (lock) {
+            Arrays.fill(keys, 0);
+            Arrays.fill(states, (byte) 0);
+            used.set(0);
+            resetStats();
+        }
     }
 
     public int index(long key) {
@@ -103,18 +136,20 @@ public final class TranspositionTable {
 
     /** Returns the slot index when the full key matches, otherwise -1. */
     public int probe(long key) {
-        stats.probes++;
-        int index = index(key);
-        if (states[index] == 0) {
-            stats.emptyMisses++;
-            return -1;
+        synchronized (lock) {
+            stats.probes++;
+            int index = index(key);
+            if (states[index] == 0) {
+                stats.emptyMisses++;
+                return -1;
+            }
+            if (keys[index] != key) {
+                stats.keyMismatches++;
+                return -1;
+            }
+            stats.hits++;
+            return index;
         }
-        if (keys[index] != key) {
-            stats.keyMismatches++;
-            return -1;
-        }
-        stats.hits++;
-        return index;
     }
 
     public int move(int slot) {
@@ -135,26 +170,28 @@ public final class TranspositionTable {
 
     /** Depth-preferred for the same position, always-replace for a different position. */
     public void store(long key, int move, int score, int depth, int bound) {
-        int index = index(key);
-        if (states[index] == 0) {
-            used++;
-        } else if (keys[index] != key) {
-            stats.overwrites++;
-        } else if (depths[index] > depth && bound != EXACT) {
-            return;
-        } else if (move == 0) {
-            move = moves[index];
-        }
-        keys[index] = key;
-        moves[index] = move;
-        scores[index] = score;
-        depths[index] = (byte) Math.max(0, Math.min(127, depth));
-        states[index] = (byte) (bound + 1);
-        stats.stores++;
-        switch (bound) {
-            case EXACT -> stats.exactStores++;
-            case LOWER -> stats.lowerStores++;
-            default -> stats.upperStores++;
+        synchronized (lock) {
+            int index = index(key);
+            if (states[index] == 0) {
+                used.incrementAndGet();
+            } else if (keys[index] != key) {
+                stats.overwrites++;
+            } else if (depths[index] > depth && bound != EXACT) {
+                return;
+            } else if (move == 0) {
+                move = moves[index];
+            }
+            keys[index] = key;
+            moves[index] = move;
+            scores[index] = score;
+            depths[index] = (byte) Math.max(0, Math.min(127, depth));
+            states[index] = (byte) (bound + 1);
+            stats.stores++;
+            switch (bound) {
+                case EXACT -> stats.exactStores++;
+                case LOWER -> stats.lowerStores++;
+                default -> stats.upperStores++;
+            }
         }
     }
 }

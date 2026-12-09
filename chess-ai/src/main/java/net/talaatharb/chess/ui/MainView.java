@@ -46,8 +46,11 @@ public final class MainView extends BorderPane implements AutoCloseable {
         add("Hard", "Killer moves & history", new HeuristicsPane());
         add("Hard", "PVS & aspiration windows", new PvsPane());
         add("Hard", "Null-move pruning", new NullMovePane());
+        add("Hard", "LMR, futility & extensions", new RefinementsPane());
+        add("Hard", "Static exchange evaluation", new SeePane());
         add("Hard", "Transposition table", new TranspositionPane());
         add("Hard", "Draws & repetition", new DrawsPane());
+        add("Hard", "Lazy SMP parallel search", new SmpPane());
         add("Hard", "Tapered evaluation", new TaperedPane());
         add("Hard", "Neural network (NNUE)", new NnuePane());
         setCenter(tabs);

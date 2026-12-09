@@ -2,6 +2,11 @@ package net.talaatharb.chess.ui;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.nio.file.Files;
+import java.nio.charset.StandardCharsets;
+import java.io.IOException;
+import java.io.File;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -27,11 +32,13 @@ import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
 import javafx.scene.text.Font;
 import javafx.scene.text.FontWeight;
+import javafx.stage.FileChooser;
 import net.talaatharb.chess.core.Board;
 import net.talaatharb.chess.core.GameStatus;
 import net.talaatharb.chess.core.Move;
 import net.talaatharb.chess.core.Piece;
 import net.talaatharb.chess.core.San;
+import net.talaatharb.chess.core.Pgn;
 
 /**
  * Reusable, self-contained playable chess board: the human plays one colour, a pluggable {@link Engine} the
@@ -68,6 +75,8 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
     private Board start = Board.startPosition();
     private int humanColor = Piece.WHITE;
     private int currentPly;
+    private Map<String, String> pgnTags = Map.of();
+    private String pgnResult = "*";
     private Engine engine;
 
     public ChessBoardPane(String prefix) {
@@ -103,6 +112,9 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
         last = Ui.button(prefix + "-last", "End", () -> goToPly(moves.size()));
         reviewPosition.setId(prefix + "-review-position");
         FlowPane navigation = new FlowPane(8, 8, first, previous, next, last, reviewPosition);
+        Button importPgn = Ui.button(prefix + "-import-pgn", "Import PGN", this::importPgnFile);
+        Button exportPgn = Ui.button(prefix + "-export-pgn", "Export PGN", this::exportPgnFile);
+        navigation.getChildren().addAll(importPgn, exportPgn);
         fen.setId(prefix + "-fen");
         fen.setPromptText("FEN");
         HBox.setHgrow(fen, Priority.ALWAYS);
@@ -214,11 +226,61 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
         moves.clear();
         moves.addAll(loadedMoves);
         currentPly = moves.size();
+        pgnTags = Map.of();
+        pgnResult = "*";
         humanColor = board.sideToMove();
         canvas.setFlipped(humanColor == Piece.BLACK);
         canvas.setBoard(board);
         canvas.setArrows(List.of());
         refresh();
+    }
+
+    public void importPgn(String text) {
+        Pgn.Game game = Pgn.parse(text);
+        loadLine(game.fen(), game.moves().stream().map(Move::toUci).toArray(String[]::new));
+        pgnTags = game.tags();
+        pgnResult = game.result();
+        goToPly(0);
+    }
+
+    /** Exports the entire recorded game, not only the currently reviewed prefix. */
+    public String exportPgn() {
+        Board end = start.copy();
+        for (int move : moves) end.makeMove(move);
+        String result = pgnResult.equals("*") ? Pgn.result(end) : pgnResult;
+        return Pgn.write(new Pgn.Game(start.toFen(), moves, pgnTags, result));
+    }
+
+    private FileChooser pgnChooser(String title) {
+        FileChooser chooser = new FileChooser();
+        chooser.setTitle(title);
+        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("PGN games", "*.pgn"));
+        return chooser;
+    }
+
+    private void importPgnFile() {
+        File file = pgnChooser("Import a PGN game").showOpenDialog(getScene().getWindow());
+        if (file == null) return;
+        try {
+            importPgn(Files.readString(file.toPath(), StandardCharsets.UTF_8));
+        } catch (IOException | IllegalArgumentException error) {
+            LOG.log(Level.WARNING, "PGN import failed", error);
+            status.setText("PGN import error: " + error.getMessage());
+        }
+    }
+
+    private void exportPgnFile() {
+        FileChooser chooser = pgnChooser("Export the recorded game");
+        chooser.setInitialFileName("chess-ai.pgn");
+        File file = chooser.showSaveDialog(getScene().getWindow());
+        if (file == null) return;
+        try {
+            Files.writeString(file.toPath(), exportPgn(), StandardCharsets.UTF_8);
+            status.setText("Exported PGN: " + file.getName());
+        } catch (IOException | IllegalArgumentException error) {
+            LOG.log(Level.WARNING, "PGN export failed", error);
+            status.setText("PGN export error: " + error.getMessage());
+        }
     }
 
     private void setPosition(Board position) {
@@ -227,6 +289,8 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
         sanMoves.clear();
         moves.clear();
         currentPly = 0;
+        pgnTags = Map.of();
+        pgnResult = "*";
         canvas.setBoard(board);
         canvas.setArrows(List.of());
         refresh();
@@ -237,6 +301,7 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
             return;
         }
         cancel();
+        pgnResult = "*";
         if (sanMoves.isEmpty()) {
             return;
         }
@@ -333,6 +398,7 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
     }
 
     private void play(int move) {
+        pgnResult = "*";
         sanMoves.add(San.of(board, move));
         moves.add(move);
         board.makeMove(move);

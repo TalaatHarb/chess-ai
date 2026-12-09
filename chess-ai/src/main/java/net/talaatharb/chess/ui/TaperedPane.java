@@ -30,7 +30,7 @@ final class TaperedPane extends TechniquePane<SearchResult> {
     private final BarChart<String, Number> scores = Ui.barChart("tapered-scores", "Root move scores", "pawns");
 
     TaperedPane() {
-        super("tapered", "14. Tapered evaluation & complex heuristics",
+        super("tapered", "17. Tapered evaluation & complex heuristics",
                 "Every term is scored twice, once for the middlegame and once for the endgame, and blended by "
                         + "game phase: phase = 1 per minor piece, 2 per rook, 4 per queen (24 at the start), "
                         + "score = (mg * phase + eg * (24 - phase)) / 24. This removes the jumps of a hard "

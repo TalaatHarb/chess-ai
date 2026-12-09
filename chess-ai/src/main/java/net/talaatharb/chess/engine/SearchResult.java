@@ -16,10 +16,11 @@ public final class SearchResult {
     public record HistoryMove(int color, int from, int to, int score) {}
 
     public record WindowAttempt(int depth, int alpha, int beta, int score, long nodes, boolean aborted) {}
+    public record Worker(int index, int depth, int score, String bestMove, long nodes, boolean aborted) {}
 
     /** Recorded node of the first plies of the tree; {@code whiteScore} is from white's view. */
     public static final class TreeNode {
-        public enum Kind { SEARCHED, PRUNED, TT_CUTOFF, NULL_CUTOFF, DRAW }
+        public enum Kind { SEARCHED, PRUNED, TT_CUTOFF, NULL_CUTOFF, FUTILITY, DRAW }
 
         public final String san;
         public final List<TreeNode> children = new ArrayList<>();
@@ -28,6 +29,7 @@ public final class SearchResult {
         public boolean best;
         public boolean cutoff;
         public long nodes;
+        public boolean reduced;
 
         public TreeNode(String san) {
             this.san = san;
@@ -60,6 +62,15 @@ public final class SearchResult {
     public long nullMoveAttempts;
     public long nullMoveCutoffs;
     public long nullMoveNodes;
+    public long reductions;
+    public long reductionResearches;
+    public long futilitySkips;
+    public long seeEvaluations;
+    public long seeSkips;
+    public long checkExtensions;
+    public long mateDistanceCutoffs;
+    public List<Worker> workers = List.of();
+    public long totalWorkerNodes;
     public long repetitionDraws;
     public long fiftyMoveDraws;
     public long timeMs;

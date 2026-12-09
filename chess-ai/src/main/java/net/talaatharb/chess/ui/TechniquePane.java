@@ -140,9 +140,11 @@ abstract class TechniquePane<R> extends SplitPane implements AutoCloseable {
             case PRUNED -> text.append("   [pruned]");
             case TT_CUTOFF -> text.append("   [TT cutoff]");
             case NULL_CUTOFF -> text.append("   [null-move cutoff]");
+            case FUTILITY -> text.append("   [futility skip]");
             case DRAW -> text.append("   [draw]");
             default -> { }
         }
+        if (node.reduced) text.append("   [late-move reduction]");
         if (node.cutoff) {
             text.append("   [beta cutoff]");
         }
