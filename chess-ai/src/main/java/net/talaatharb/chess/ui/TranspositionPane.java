@@ -20,6 +20,7 @@ import net.talaatharb.chess.engine.Search;
 import net.talaatharb.chess.engine.SearchConfig;
 import net.talaatharb.chess.engine.SearchResult;
 import net.talaatharb.chess.engine.TranspositionTable;
+import net.talaatharb.chess.engine.MatchRunner;
 
 /** Technique 9: Zobrist hashing and a transposition table shared across searches. */
 final class TranspositionPane extends TechniquePane<TranspositionPane.Result> {
@@ -100,6 +101,11 @@ final class TranspositionPane extends TechniquePane<TranspositionPane.Result> {
     private SearchConfig config() {
         return new SearchConfig().iterativeDeepening(true).depth(depth.getValue()).timeLimitMs(time.getValue())
                 .ordering(SearchConfig.Ordering.MVV_LVA).quiescence(true).hashMoveFirst(true);
+    }
+
+    @Override
+    MatchRunner.Player matchPlayer() {
+        return MatchEngines.search("Transposition table", config(), new PstEvaluator(), bits.getValue());
     }
 
     @Override

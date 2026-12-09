@@ -12,6 +12,7 @@ import net.talaatharb.chess.engine.PstEvaluator;
 import net.talaatharb.chess.engine.Search;
 import net.talaatharb.chess.engine.SearchConfig;
 import net.talaatharb.chess.engine.SearchResult;
+import net.talaatharb.chess.engine.MatchRunner;
 
 /** Technique 8: quiescence search resolves captures beyond the horizon before evaluating. */
 final class QuiescencePane extends TechniquePane<QuiescencePane.Result> {
@@ -42,6 +43,12 @@ final class QuiescencePane extends TechniquePane<QuiescencePane.Result> {
                         + "side to move may also 'stand pat' and take the static evaluation instead of capturing. "
                         + "The horizon example loads a position and sets depth 1 so you can compare with and without quiescence.");
         build(Ui.controls(Ui.labeled("Depth (plies)", depth), enabled, preset), work, scores);
+    }
+
+    @Override
+    MatchRunner.Player matchPlayer() {
+        return MatchEngines.search("Quiescence search", new SearchConfig().depth(depth.getValue())
+                .quiescence(enabled.isSelected()), new PstEvaluator(), 0);
     }
 
     @Override

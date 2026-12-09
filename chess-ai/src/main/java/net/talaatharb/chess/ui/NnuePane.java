@@ -24,6 +24,7 @@ import net.talaatharb.chess.engine.SearchConfig;
 import net.talaatharb.chess.engine.SearchResult;
 import net.talaatharb.chess.engine.TaperedEvaluator;
 import net.talaatharb.chess.engine.TranspositionTable;
+import net.talaatharb.chess.engine.MatchRunner;
 
 /** Technique 12: an efficiently updatable neural network evaluation trained by distilling the tapered evaluator. */
 final class NnuePane extends TechniquePane<NnuePane.Result> {
@@ -179,6 +180,15 @@ final class NnuePane extends TechniquePane<NnuePane.Result> {
                 teacher / 100.0, lastTraining == null ? "" : String.format(" Final validation loss %.4f vs baseline %.4f",
                         lastTraining.epochs().isEmpty() ? Double.NaN : lastTraining.epochs().getLast().validationLoss(),
                         lastTraining.baselineLoss())));
+    }
+
+    @Override
+    MatchRunner.Player matchPlayer() {
+        NnueNetwork trained = network;
+        if (trained == null) throw new IllegalArgumentException("Train or analyze the NNUE tab before matching it");
+        return MatchEngines.search("Neural network (NNUE)", new SearchConfig().iterativeDeepening(true)
+                .depth(depth.getValue()).timeLimitMs(time.getValue()).quiescence(true).historyAware(true),
+                new NnueEvaluator(trained), 18);
     }
 
     @Override

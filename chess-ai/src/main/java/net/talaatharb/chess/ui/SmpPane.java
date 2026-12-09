@@ -16,6 +16,7 @@ import net.talaatharb.chess.engine.Search;
 import net.talaatharb.chess.engine.SearchConfig;
 import net.talaatharb.chess.engine.SearchResult;
 import net.talaatharb.chess.engine.TranspositionTable;
+import net.talaatharb.chess.engine.MatchRunner;
 
 final class SmpPane extends TechniquePane<SmpPane.Result> {
     record Result(SearchResult selected, SearchResult baseline) {}
@@ -37,6 +38,13 @@ final class SmpPane extends TechniquePane<SmpPane.Result> {
                         + "tie-breaking variable; more threads do not guarantee a speedup.");
         build(new VBox(8, Ui.controls(Ui.labeled("Depth (plies)", depth), Ui.labeled("Workers", threads))),
                 workers, work, scores);
+    }
+
+    @Override
+    MatchRunner.Player matchPlayer() {
+        return MatchEngines.search("Lazy SMP", new SearchConfig().depth(depth.getValue()).iterativeDeepening(true)
+                .principalVariationSearch(true).quiescence(true).historyAware(true).killerMoves(true)
+                .historyHeuristic(true), new PstEvaluator(), 16, threads.getValue());
     }
 
     @Override

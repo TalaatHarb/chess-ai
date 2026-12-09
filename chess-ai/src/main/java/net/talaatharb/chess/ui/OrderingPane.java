@@ -20,6 +20,7 @@ import net.talaatharb.chess.engine.MoveOrdering;
 import net.talaatharb.chess.engine.Search;
 import net.talaatharb.chess.engine.SearchConfig;
 import net.talaatharb.chess.engine.SearchResult;
+import net.talaatharb.chess.engine.MatchRunner;
 
 /** Technique 3: captures first / MVV-LVA ordering and its effect on alpha-beta cutoffs. */
 final class OrderingPane extends TechniquePane<OrderingPane.Result> {
@@ -50,6 +51,12 @@ final class OrderingPane extends TechniquePane<OrderingPane.Result> {
         SearchConfig config = new SearchConfig().algorithm(SearchConfig.Algorithm.ALPHA_BETA).depth(depth)
                 .ordering(scheme).hashMoveFirst(false);
         return new Search(config, new MaterialEvaluator(), null).run(position, stop, null);
+    }
+
+    @Override
+    MatchRunner.Player matchPlayer() {
+        return MatchEngines.search("Move ordering", new SearchConfig().depth(depth.getValue())
+                .ordering(ordering.getValue()).hashMoveFirst(false), new MaterialEvaluator(), 0);
     }
 
     @Override

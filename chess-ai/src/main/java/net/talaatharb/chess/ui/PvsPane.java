@@ -18,6 +18,7 @@ import net.talaatharb.chess.engine.PstEvaluator;
 import net.talaatharb.chess.engine.Search;
 import net.talaatharb.chess.engine.SearchConfig;
 import net.talaatharb.chess.engine.SearchResult;
+import net.talaatharb.chess.engine.MatchRunner;
 
 /** Principal variation search and aspiration windows under identical evaluation and ordering. */
 final class PvsPane extends TechniquePane<PvsPane.Result> {
@@ -80,6 +81,15 @@ final class PvsPane extends TechniquePane<PvsPane.Result> {
                 .principalVariationSearch(mode.pvs).aspirationWindows(mode.aspiration).aspirationWindow(window)
                 .killerMoves(ordering).historyHeuristic(ordering);
         return new Search(config, new PstEvaluator(), null).run(position, stop, null);
+    }
+
+    @Override
+    MatchRunner.Player matchPlayer() {
+        Mode selected = mode.getValue();
+        return MatchEngines.search("PVS & aspiration windows", new SearchConfig().depth(depth.getValue())
+                .iterativeDeepening(true).principalVariationSearch(selected.pvs).aspirationWindows(selected.aspiration)
+                .aspirationWindow(window.getValue()).killerMoves(ordering.isSelected())
+                .historyHeuristic(ordering.isSelected()), new PstEvaluator(), 0);
     }
 
     @Override

@@ -17,6 +17,7 @@ import net.talaatharb.chess.engine.Search;
 import net.talaatharb.chess.engine.SearchConfig;
 import net.talaatharb.chess.engine.SearchResult;
 import net.talaatharb.chess.engine.StaticExchange;
+import net.talaatharb.chess.engine.MatchRunner;
 
 final class SeePane extends TechniquePane<SeePane.Result> {
     record Result(SearchResult selected, SearchResult baseline, List<List<String>> exchanges) {}
@@ -42,6 +43,13 @@ final class SeePane extends TechniquePane<SeePane.Result> {
                 Ui.controls(Ui.button("see-exchange-position", "Poisoned pawn",
                         () -> board.loadFen("4k3/8/4p3/3p4/8/8/8/3QK3 w - - 0 1")))),
                 Ui.section("Exchanges in the current position (centipawns)"), exchanges, comparison, scores);
+    }
+
+    @Override
+    MatchRunner.Player matchPlayer() {
+        return MatchEngines.search("Static exchange evaluation", new SearchConfig().depth(depth.getValue())
+                .quiescence(true).seeOrdering(ordering.isSelected()).seePruning(pruning.isSelected()),
+                new PstEvaluator(), 0);
     }
 
     @Override

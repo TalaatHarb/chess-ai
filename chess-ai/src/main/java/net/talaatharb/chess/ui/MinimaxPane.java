@@ -10,6 +10,7 @@ import net.talaatharb.chess.engine.PstEvaluator;
 import net.talaatharb.chess.engine.Search;
 import net.talaatharb.chess.engine.SearchConfig;
 import net.talaatharb.chess.engine.SearchResult;
+import net.talaatharb.chess.engine.MatchRunner;
 
 /** Technique 5: full-width minimax (white maximises, black minimises) and its negamax formulation. */
 final class MinimaxPane extends TechniquePane<SearchResult> {
@@ -28,6 +29,12 @@ final class MinimaxPane extends TechniquePane<SearchResult> {
                         + "exactly the same result. The tree below shows the first two plies with white's scores.");
         build(Ui.controls(Ui.labeled("Algorithm", algorithm), Ui.labeled("Depth (plies)", depth)), scores,
                 Ui.section("Search tree (first 2 plies)"), tree);
+    }
+
+    @Override
+    MatchRunner.Player matchPlayer() {
+        return MatchEngines.search("Minimax & negamax", new SearchConfig().algorithm(algorithm.getValue())
+                .depth(depth.getValue()).ordering(SearchConfig.Ordering.NONE).hashMoveFirst(false), new PstEvaluator(), 0);
     }
 
     @Override

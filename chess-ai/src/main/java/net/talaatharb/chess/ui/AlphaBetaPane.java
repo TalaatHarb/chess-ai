@@ -15,6 +15,7 @@ import net.talaatharb.chess.engine.PstEvaluator;
 import net.talaatharb.chess.engine.Search;
 import net.talaatharb.chess.engine.SearchConfig;
 import net.talaatharb.chess.engine.SearchResult;
+import net.talaatharb.chess.engine.MatchRunner;
 
 /** Technique 6: alpha-beta pruning; same answer as negamax, a fraction of the nodes. */
 final class AlphaBetaPane extends TechniquePane<AlphaBetaPane.Result> {
@@ -40,6 +41,12 @@ final class AlphaBetaPane extends TechniquePane<AlphaBetaPane.Result> {
                         + NEGAMAX_LIMIT + ".");
         build(Ui.controls(Ui.labeled("Depth (plies)", depth), Ui.labeled("Ordering", ordering)), nodes, table,
                 Ui.section("Alpha-beta tree (first 2 plies, pruned replies marked)"), tree);
+    }
+
+    @Override
+    MatchRunner.Player matchPlayer() {
+        return MatchEngines.search("Alpha-beta pruning", new SearchConfig().depth(depth.getValue())
+                .ordering(ordering.getValue()).hashMoveFirst(false), new PstEvaluator(), 0);
     }
 
     @Override

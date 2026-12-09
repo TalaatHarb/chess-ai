@@ -15,6 +15,7 @@ import net.talaatharb.chess.core.Move;
 import net.talaatharb.chess.core.Perft;
 import net.talaatharb.chess.core.Piece;
 import net.talaatharb.chess.engine.RandomEngine;
+import net.talaatharb.chess.engine.MatchRunner;
 
 /** Technique 1: uniformly random legal moves, plus perft as a move-generator correctness harness. */
 final class RandomPane extends TechniquePane<RandomPane.Result> {
@@ -35,6 +36,16 @@ final class RandomPane extends TechniquePane<RandomPane.Result> {
                         + "of the legal move tree; the numbers must match published values exactly.");
         build(Ui.controls(Ui.labeled("Random seed", seed), Ui.labeled("Perft depth", perftDepth)),
                 probability, byPiece, Ui.section("Perft move-generation check"), perftTable);
+    }
+
+    @Override
+    MatchRunner.Player matchPlayer() {
+        long selectedSeed = seed.getValue();
+        return new MatchRunner.Player("Random moves", "seed " + selectedSeed, () -> {
+            long[] calls = {0};
+            return (position, stop) -> MatchRunner.Decision.move(
+                    new RandomEngine(selectedSeed + 7919L * calls[0]++).choose(position).move());
+        });
     }
 
     @Override

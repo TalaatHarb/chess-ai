@@ -20,6 +20,9 @@ class PgnTest {
         assertEquals(game.moves(), copy.moves());
         assertEquals(game.result(), copy.result());
         assertEquals(game.tags().get("Event"), copy.tags().get("Event"));
+        assertEquals(game.annotations(), copy.annotations());
+        assertEquals(java.util.List.of("comment [not a tag]"), game.annotations().getFirst().comments());
+        assertEquals(java.util.List.of(1), game.annotations().get(2).nags());
     }
 
     @Test
@@ -40,6 +43,36 @@ class PgnTest {
         Board board = Board.startPosition();
         mate.moves().forEach(board::makeMove);
         assertEquals("0-1", Pgn.result(board));
+    }
+
+    @Test
+    void parsesCollectionsWithQuotedDelimitersCommentsNagsAndBlackStarts() {
+        java.util.List<Pgn.Game> games = Pgn.parseAll("""
+                [Event "First * [not another game]"]
+                {opening note} 1.e4! {[%eval 0.25]} e5$2 ; reply note
+                2.Nf3 (2.Bc4 {ignored} (2.d4) Nf6) Nc6 * {end note}
+
+                [Event "Second"]
+                [FEN "7k/8/8/8/8/8/8/2Q3K1 b - - 0 90"]
+                90...Kg8 91.Qd1 1/2-1/2
+                """);
+        assertEquals(2, games.size());
+        assertEquals(java.util.List.of("opening note"), games.getFirst().leadingComments());
+        assertEquals(java.util.List.of(1), games.getFirst().annotations().getFirst().nags());
+        assertEquals(java.util.List.of(2), games.getFirst().annotations().get(1).nags());
+        assertEquals(java.util.List.of("reply note"), games.getFirst().annotations().get(1).comments());
+        assertEquals(java.util.List.of("end note"), games.getFirst().annotations().getLast().comments());
+        java.util.List<Pgn.Game> copy = Pgn.parseAll(Pgn.writeAll(games));
+        for (int i = 0; i < games.size(); i++) {
+            assertEquals(games.get(i).moves(), copy.get(i).moves());
+            assertEquals(games.get(i).annotations(), copy.get(i).annotations());
+            assertEquals(games.get(i).leadingComments(), copy.get(i).leadingComments());
+            assertEquals(games.get(i).result(), copy.get(i).result());
+        }
+        assertEquals(2, Pgn.parseAll("1.e4 e5 *\n1.d4 d5 *").size());
+        assertThrows(IllegalArgumentException.class, () -> Pgn.parseAll("1.e4 *\n1.d5 *"));
+        assertThrows(IllegalArgumentException.class, () -> Pgn.parseAll("1.e4 $256 *"));
+        assertThrows(IllegalArgumentException.class, () -> Pgn.parseAll("1.e4 [Event \"missing result\"] *"));
     }
 
     @Test

@@ -16,6 +16,7 @@ import net.talaatharb.chess.engine.PstEvaluator;
 import net.talaatharb.chess.engine.Search;
 import net.talaatharb.chess.engine.SearchConfig;
 import net.talaatharb.chess.engine.SearchResult;
+import net.talaatharb.chess.engine.MatchRunner;
 
 /** Technique 4: piece-square tables reward good squares (centre knights, advanced pawns, safe kings). */
 final class PstPane extends TechniquePane<SearchResult> {
@@ -81,6 +82,12 @@ final class PstPane extends TechniquePane<SearchResult> {
         summary.setText(String.format("Static evaluation: %+.2f (white's view), of which PST %+.2f",
                 new PstEvaluator().evaluate(position) / 100.0 * (position.sideToMove() == Piece.WHITE ? 1 : -1),
                 PstEvaluator.positional(position) / 100.0));
+    }
+
+    @Override
+    MatchRunner.Player matchPlayer() {
+        return MatchEngines.search("Piece-square tables", new SearchConfig().depth(depth.getValue()),
+                new PstEvaluator(), 0);
     }
 
     @Override

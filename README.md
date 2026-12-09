@@ -51,8 +51,13 @@ On Linux/macOS, use `mvn -f chess-ai/pom.xml javafx:run`.
 - **Import PGN / Export PGN** open or save a UTF-8 game file. Import starts at the
   beginning for review; export always saves the entire recorded game, even while
   viewing an earlier position. Tags, starting FEN and the result are preserved.
-  Import accepts one mainline game, ignoring comments, NAGs and nested variations;
-  export does not preserve those annotations. Invalid imports leave the game intact.
+  Multi-game files open a selector showing players, event, date, result and length.
+  Mainline comments and numeric annotation glyphs (NAGs, including `!`/`?` suffixes)
+  are preserved; nested variations are ignored. Invalid files or game selections
+  leave the recorded game intact, and cancelling selection changes nothing.
+- **Annotate position** edits the comment after the currently viewed move, or a
+  leading comment at Start. Blank removes comments without removing imported NAGs.
+  Annotated export includes the entire game, independently of the review cursor.
 - **Start / Back / Forward / End** navigate the recorded game one half-move at a
   time, showing the current position number without deleting any moves. Historical
   positions are read-only: use **Analyze position** to inspect them, then return to
@@ -61,6 +66,42 @@ On Linux/macOS, use `mvn -f chess-ai/pom.xml javafx:run`.
 - **Analyze position** runs the engine with the current configuration and fills the
   visualizations without moving. Arrows show the best move and principal variation.
 - Engines run on a background thread, so the UI stays responsive.
+
+## Engine-vs-engine matches
+
+Open **Engine matches** in the application header. Choose two technique tabs,
+configure their engines in those tabs, then start a match. The runner captures
+their settings and uses independent per-game engines without running comparison
+charts, changing tab boards/caches, or retraining networks. Train or analyze NNUE
+first before selecting it for a match.
+
+Defaults are **10 games** and **200 half-moves per game**, both configurable.
+Colors alternate; use an even game count for equal color allocation. Games start
+from the supplied FEN (the standard start position by default). Search depths,
+time budgets and feature switches come from the selected tabs. Live board and
+standings updates run separately from engine work. **Stop match** retains completed
+games and an unfinished current game; closing the window cancels the run.
+Checkmate and rule-based draws finish games naturally. A move limit or stop is
+**not** adjudicated as a draw: its PGN result remains `*` and it is excluded from Elo.
+Engine failures are shown explicitly rather than counted as losses.
+
+After a match, select any recorded game and use Start/Back/Forward/End to review
+it. The match board is read-only for moves, but comments remain editable.
+**Export selected game** saves that game; **Export all games** saves a PGN collection,
+including edits to the reviewed game's annotations. Each played move records
+the available White-perspective `[%eval ...]`, depth, nodes, time and SAN principal
+variation. Random/material engines have no search score, so none is invented.
+Game tags record players, captured settings, round, date and termination.
+
+The displayed **relative Elo A - B** uses score
+`s = (wins + draws/2) / finishedGames` and `400 * log10(s / (1-s))`.
+Positive values favor A; no absolute rating or arbitrary starting rating is assigned.
+The approximate 95% interval transforms a Wilson score interval with draws as
+half points. All wins/losses produce an unbounded estimate, not a clamped finite
+rating; no finished games means Elo is unavailable. Small samples, repeated
+starting positions and deterministic engines violate independence assumptions:
+these are educational estimates, not rated results or evidence of a significant
+strength difference.
 
 The **Killer moves & history** tab compares MVV-LVA alone, killers alone, history
 alone and both on the same PST alpha-beta search. Try the middlegame preset and
@@ -123,6 +164,8 @@ scheduling, cache contention and redundant searches can make more threads slower
 and can alter tie-breaking. Comparison runs use fresh equal-sized tables.
 
 ## Screenshots
+
+![Engine matches and Elo estimation](img/engine-matches.png)
 
 ### Easy
 
@@ -196,12 +239,15 @@ Unit tests cover the rules and engines:
   SEE ordering/filtering, bounded check extensions and mate-distance equivalence
 - coherent shared-cache replacement under collisions, worker cancellation/failure,
   legal parallel results and independent NNUE accumulators
+- annotated PGN collections, comments/NAG round trips, color-swapped matches,
+  natural endings versus unfinished games, cancellation/failures and relative Elo
 - transposition tables, repetition and fifty-move draws
 - evaluator symmetry, tapered interpolation, NNUE incremental updates and training
 
 The desktop smoke test is opt-in locally. It renders every tab, runs every analysis,
 plays a game as Black, reviews recorded positions (including repetition history),
-and checks draw scores. On headless Linux, run it through
+checks draw scores, matches tab engines, and reviews/exports annotated collections.
+On headless Linux, run it through
 `xvfb-run -a mvn -f chess-ai/pom.xml verify -Djavafx.smoke=true -Dprism.order=sw`.
 Add `-Dchess.screenshots=<absolute path to img>` to regenerate the screenshots.
 
@@ -291,6 +337,10 @@ explicit error; pondering and NNUE model loading are not implemented.
 - [x] Headless UCI protocol: asynchronous search, position history, clock/depth
   limits, stop/quit and configurable evaluation/search options
 - [x] PGN mainline import/export with tags, FEN, results and review navigation
+- [x] Annotated PGN export and multi-game selection with preserved mainline
+  comments/NAGs and atomic import
+- [x] Engine-vs-engine matches between all technique tabs, alternating colors,
+  independent captured configurations, review/export and relative Elo estimation
 
 **Easy**
 
@@ -340,8 +390,7 @@ explicit error; pondering and NNUE model loading are not implemented.
 **Knowledge and tooling**
 
 - [ ] Opening book (Polyglot) and Syzygy endgame tablebases
-- [ ] Engine-vs-engine matches between tabs with Elo estimation
-- [ ] Game clock, annotated PGN export and multi-game PGN selection
+- [ ] Game clock
 
 ## Educational scope
 

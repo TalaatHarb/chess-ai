@@ -23,6 +23,9 @@ import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TreeView;
+import javafx.scene.control.ComboBox;
+import javafx.scene.control.Spinner;
+import javafx.scene.control.TextField;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
@@ -30,6 +33,7 @@ import javafx.stage.Window;
 import net.talaatharb.chess.core.Move;
 import net.talaatharb.chess.core.Board;
 import net.talaatharb.chess.core.Pgn;
+import net.talaatharb.chess.engine.MatchRunner;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
@@ -113,6 +117,8 @@ class ChessAiSmokeTest {
             finalSearchTabsPlayAndReview(view.get());
             pgnInterchange(view.get());
             drawAwareness(view.get());
+            annotatedCollections(view.get());
+            engineMatches(view.get());
             assertNull(uncaught.get(), () -> "Uncaught JavaFX error: " + uncaught.get());
         } finally {
             fx(() -> {
@@ -170,6 +176,100 @@ class ChessAiSmokeTest {
             assertEquals(1, board.sanMoves().size());
             return null;
         });
+    }
+
+    private static void annotatedCollections(MainView view) throws Exception {
+        int index = List.of(PREFIXES).indexOf("pst");
+        fx(() -> {
+            ChessBoardPane board = view.panes().get(index).board();
+            String collection = "1.e4 {first} e5 *\n1.d4! {second} d5 *";
+            board.importPgn(collection, 1);
+            assertEquals("d4", board.sanMoves().getFirst());
+            board.annotateCurrentPosition("start note");
+            board.goToPly(1);
+            board.annotateCurrentPosition("edited move");
+            board.goToPly(2);
+            Pgn.Game exported = Pgn.parse(board.exportPgn());
+            assertEquals(List.of("start note"), exported.leadingComments());
+            assertEquals(List.of("edited move"), exported.annotations().getFirst().comments());
+            assertEquals(List.of(1), exported.annotations().getFirst().nags());
+            String before = board.exportPgn();
+            assertThrows(IllegalArgumentException.class, () -> board.importPgn(collection, 10));
+            assertThrows(IllegalArgumentException.class, () -> board.importPgn("1.e4 *\n1.e5 *", 0));
+            assertEquals(before, board.exportPgn(), "Invalid collection selection must not mutate the game");
+            board.goToPly(0);
+            assertEquals(exported.annotations(), Pgn.parse(board.exportPgn()).annotations());
+            return null;
+        });
+    }
+
+    private static void engineMatches(MainView view) throws Exception {
+        List<MatchRunner.Player> engines = fx(() -> view.panes().stream().map(TechniquePane::matchPlayer).toList());
+        for (MatchRunner.Player engine : engines) {
+            Board position = Board.fromFen("6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1");
+            MatchRunner.Decision decision = engine.newGame().get().choose(position, () -> false);
+            assertTrue(position.isLegal(decision.move()), engine.name());
+        }
+        MatchPane match = fx(() -> {
+            ((Button) view.lookup("#open-matches")).fire();
+            MatchPane pane = view.matches();
+            pane.applyCss();
+            pane.layout();
+            ((ComboBox<?>) pane.lookup("#match-a")).getSelectionModel().select(3);
+            ((ComboBox<?>) pane.lookup("#match-b")).getSelectionModel().select(1);
+            integer(pane, "match-count", 2);
+            integer(pane, "match-max-plies", 20);
+            ((TextField) pane.lookup("#match-start-fen")).setText("6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1");
+            pane.startMatch();
+            assertTrue(pane.isRunning());
+            assertTrue(pane.lookup("#match-start").isDisabled());
+            return pane;
+        });
+        awaitMatch(match);
+        fx(() -> {
+            assertFalse(((Label) match.lookup("#match-status")).getText().contains("error"));
+            assertEquals(2, match.result().games().size());
+            assertEquals(2, ((TableView<?>) match.lookup("#match-games")).getItems().size());
+            assertEquals(0, match.result().elo().orElseThrow().difference());
+            match.selectGame(0);
+            assertEquals(0, match.review().currentPly());
+            match.review().goToPly(1);
+            match.review().annotateCurrentPosition("reviewed mate");
+            match.selectGame(1);
+            List<Pgn.Game> games = Pgn.parseAll(match.exportAllPgn());
+            assertEquals(2, games.size());
+            assertEquals(List.of("reviewed mate"), games.getFirst().annotations().getFirst().comments());
+            assertEquals("Material counting", Pgn.parse(match.exportSelectedPgn()).tags().get("White"));
+            assertTrue(match.review().lookup("#match-review-engine-move").isDisabled());
+            assertTrue(match.review().lookup("#match-review-new-white").isDisabled());
+            saveScreenshot(match.snapshot(null, null), "engine-matches.png");
+            integer(match, "match-count", 1000);
+            integer(match, "match-max-plies", 1000);
+            ((TextField) match.lookup("#match-start-fen")).setText(Board.START_FEN);
+            match.startMatch();
+            ((Button) match.lookup("#match-stop")).fire();
+            return null;
+        });
+        awaitMatch(match);
+        fx(() -> {
+            assertTrue(match.result().stopped());
+            assertTrue(match.result().elo().isEmpty());
+            ((Stage) match.getScene().getWindow()).hide();
+            return null;
+        });
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void integer(Node root, String id, int value) {
+        ((Spinner<Integer>) root.lookup("#" + id)).getValueFactory().setValue(value);
+    }
+
+    private static void awaitMatch(MatchPane match) throws Exception {
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+        while (fx(match::isRunning)) {
+            assertTrue(System.nanoTime() < end, "Match did not finish");
+            Thread.sleep(20);
+        }
     }
 
     private static void finalSearchTabsPlayAndReview(MainView view) throws Exception {

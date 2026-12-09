@@ -15,6 +15,7 @@ import net.talaatharb.chess.engine.SearchConfig;
 import net.talaatharb.chess.engine.SearchResult;
 import net.talaatharb.chess.engine.TaperedEvaluator;
 import net.talaatharb.chess.engine.TranspositionTable;
+import net.talaatharb.chess.engine.MatchRunner;
 
 /** Technique 11: tapered middlegame/endgame evaluation with mobility, pawn structure and king safety. */
 final class TaperedPane extends TechniquePane<SearchResult> {
@@ -85,6 +86,13 @@ final class TaperedPane extends TechniquePane<SearchResult> {
         phaseText.setText(String.format("phase %d/%d = %.0f%% middlegame; material %+d; total %+.2f (white)",
                 breakdown.phase(), TaperedEvaluator.MAX_PHASE, phase * 100,
                 breakdown.tapered(TaperedEvaluator.MATERIAL), breakdown.whiteScore() / 100.0));
+    }
+
+    @Override
+    MatchRunner.Player matchPlayer() {
+        return MatchEngines.search("Tapered evaluation", new SearchConfig().iterativeDeepening(true)
+                .depth(depth.getValue()).timeLimitMs(time.getValue()).quiescence(true).historyAware(true),
+                evaluator(), 18);
     }
 
     @Override

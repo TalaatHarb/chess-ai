@@ -14,6 +14,7 @@ import net.talaatharb.chess.core.Board;
 import net.talaatharb.chess.core.Move;
 import net.talaatharb.chess.engine.MaterialEngine;
 import net.talaatharb.chess.engine.MaterialEvaluator;
+import net.talaatharb.chess.engine.MatchRunner;
 
 /** Technique 2: count material and grab it, optionally checking the opponent's best immediate recapture. */
 final class MaterialPane extends TechniquePane<MaterialEngine.Result> {
@@ -41,6 +42,16 @@ final class MaterialPane extends TechniquePane<MaterialEngine.Result> {
         balance.setText(String.format("Material: White %.0f  Black %.0f  balance %+.0f (pawns, kings excluded)",
                 MaterialEvaluator.total(position, 0) / 100.0, MaterialEvaluator.total(position, 1) / 100.0,
                 MaterialEvaluator.balance(position) / 100.0));
+    }
+
+    @Override
+    MatchRunner.Player matchPlayer() {
+        boolean safety = replies.isSelected();
+        return new MatchRunner.Player("Material counting", "reply safety " + safety, () -> {
+            long[] calls = {0};
+            return (position, stop) -> MatchRunner.Decision.move(
+                    new MaterialEngine(safety, 1000L + calls[0]++).choose(position).move());
+        });
     }
 
     @Override

@@ -25,6 +25,7 @@ import javafx.scene.control.CheckBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
+import javafx.scene.control.TextInputDialog;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
@@ -56,9 +57,12 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
     private final AtomicLong generation = new AtomicLong();
     private final ReadOnlyBooleanWrapper thinking = new ReadOnlyBooleanWrapper(false);
     private final ReadOnlyBooleanWrapper reviewing = new ReadOnlyBooleanWrapper(false);
+    private final ReadOnlyBooleanWrapper readOnly = new ReadOnlyBooleanWrapper(false);
     private final List<Runnable> positionListeners = new ArrayList<>();
     private final List<String> sanMoves = new ArrayList<>();
     private final List<Integer> moves = new ArrayList<>();
+    private final List<Pgn.Annotation> annotations = new ArrayList<>();
+    private List<String> leadingComments = List.of();
     private final BoardCanvas canvas = new BoardCanvas();
     private final Label status = new Label();
     private final TextArea moveList = new TextArea();
@@ -96,6 +100,8 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
         status.setWrapText(true);
         Button white = Ui.button(prefix + "-new-white", "New game as White", () -> newGame(Piece.WHITE));
         Button black = Ui.button(prefix + "-new-black", "New game as Black", () -> newGame(Piece.BLACK));
+        white.disableProperty().bind(readOnly);
+        black.disableProperty().bind(readOnly);
         Button flip = Ui.button(prefix + "-flip", "Flip", () -> canvas.setFlipped(!canvas.isFlipped()));
         Button undo = Ui.button(prefix + "-undo", "Undo", this::undo);
         Button engineMove = Ui.button(prefix + "-engine-move", "Engine move", this::engineMove);
@@ -103,8 +109,9 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
         autoReply = Ui.check(prefix + "-auto-reply", "Engine replies", true);
         autoReply.selectedProperty().addListener((o, was, now) -> maybeEngineMove());
         stop.disableProperty().bind(thinking.not());
-        engineMove.disableProperty().bind(thinking.or(reviewing));
-        undo.disableProperty().bind(thinking.or(reviewing));
+        engineMove.disableProperty().bind(thinking.or(reviewing).or(readOnly));
+        undo.disableProperty().bind(thinking.or(reviewing).or(readOnly));
+        autoReply.disableProperty().bind(readOnly);
         FlowPane buttons = new FlowPane(8, 8, white, black, flip, undo, engineMove, stop, autoReply);
         first = Ui.button(prefix + "-first", "Start", () -> goToPly(0));
         previous = Ui.button(prefix + "-previous", "Back", () -> goToPly(currentPly - 1));
@@ -113,12 +120,17 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
         reviewPosition.setId(prefix + "-review-position");
         FlowPane navigation = new FlowPane(8, 8, first, previous, next, last, reviewPosition);
         Button importPgn = Ui.button(prefix + "-import-pgn", "Import PGN", this::importPgnFile);
+        importPgn.disableProperty().bind(readOnly);
         Button exportPgn = Ui.button(prefix + "-export-pgn", "Export PGN", this::exportPgnFile);
-        navigation.getChildren().addAll(importPgn, exportPgn);
+        Button annotate = Ui.button(prefix + "-annotate", "Annotate position", this::annotatePosition);
+        annotate.disableProperty().bind(thinking);
+        navigation.getChildren().addAll(importPgn, exportPgn, annotate);
         fen.setId(prefix + "-fen");
         fen.setPromptText("FEN");
         HBox.setHgrow(fen, Priority.ALWAYS);
         Button load = Ui.button(prefix + "-load-fen", "Load FEN", () -> loadFen(fen.getText()));
+        load.disableProperty().bind(readOnly);
+        fen.editableProperty().bind(readOnly.not());
         HBox fenRow = new HBox(8, fen, load);
         moveList.setId(prefix + "-moves");
         moveList.setEditable(false);
@@ -132,6 +144,11 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
 
     public void setEngine(Engine engine) {
         this.engine = engine;
+    }
+
+    public void setReadOnly(boolean value) {
+        readOnly.set(value);
+        refresh();
     }
 
     public ReadOnlyBooleanProperty thinkingProperty() {
@@ -225,6 +242,9 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
         sanMoves.addAll(loadedSan);
         moves.clear();
         moves.addAll(loadedMoves);
+        annotations.clear();
+        annotations.addAll(java.util.Collections.nCopies(moves.size(), Pgn.Annotation.EMPTY));
+        leadingComments = List.of();
         currentPly = moves.size();
         pgnTags = Map.of();
         pgnResult = "*";
@@ -236,11 +256,47 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
     }
 
     public void importPgn(String text) {
-        Pgn.Game game = Pgn.parse(text);
+        importGame(Pgn.parse(text));
+    }
+
+    public void importPgn(String text, int gameIndex) {
+        List<Pgn.Game> games = Pgn.parseAll(text);
+        if (gameIndex < 0 || gameIndex >= games.size()) throw new IllegalArgumentException("Invalid PGN game index");
+        importGame(games.get(gameIndex));
+    }
+
+    public void importGame(Pgn.Game game) {
         loadLine(game.fen(), game.moves().stream().map(Move::toUci).toArray(String[]::new));
         pgnTags = game.tags();
         pgnResult = game.result();
+        annotations.clear();
+        annotations.addAll(game.annotations());
+        leadingComments = game.leadingComments();
         goToPly(0);
+    }
+
+    public void annotateCurrentPosition(String comment) {
+        if (comment.contains("{") || comment.contains("}")) throw new IllegalArgumentException("Comments cannot contain braces");
+        List<String> comments = comment.isBlank() ? List.of() : List.of(comment);
+        if (currentPly == 0) leadingComments = comments;
+        else annotations.set(currentPly - 1, new Pgn.Annotation(comments, annotations.get(currentPly - 1).nags()));
+    }
+
+    private void annotatePosition() {
+        List<String> existing = currentPly == 0 ? leadingComments : annotations.get(currentPly - 1).comments();
+        TextInputDialog dialog = new TextInputDialog(String.join("\n", existing));
+        dialog.initOwner(getScene().getWindow());
+        dialog.setTitle("Annotate position");
+        dialog.setHeaderText("Comment after ply " + currentPly + " (blank removes comments)");
+        dialog.showAndWait().ifPresent(comment -> {
+            try {
+                annotateCurrentPosition(comment);
+                status.setText("Saved position annotation for PGN export");
+            } catch (IllegalArgumentException error) {
+                LOG.log(Level.WARNING, "Invalid position annotation", error);
+                status.setText("Annotation error: " + error.getMessage());
+            }
+        });
     }
 
     /** Exports the entire recorded game, not only the currently reviewed prefix. */
@@ -248,7 +304,7 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
         Board end = start.copy();
         for (int move : moves) end.makeMove(move);
         String result = pgnResult.equals("*") ? Pgn.result(end) : pgnResult;
-        return Pgn.write(new Pgn.Game(start.toFen(), moves, pgnTags, result));
+        return Pgn.write(new Pgn.Game(start.toFen(), moves, pgnTags, result, annotations, leadingComments));
     }
 
     private FileChooser pgnChooser(String title) {
@@ -262,7 +318,9 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
         File file = pgnChooser("Import a PGN game").showOpenDialog(getScene().getWindow());
         if (file == null) return;
         try {
-            importPgn(Files.readString(file.toPath(), StandardCharsets.UTF_8));
+            List<Pgn.Game> games = Pgn.parseAll(Files.readString(file.toPath(), StandardCharsets.UTF_8));
+            Pgn.Game selected = PgnGameChooser.choose(games, getScene().getWindow());
+            if (selected != null) importGame(selected);
         } catch (IOException | IllegalArgumentException error) {
             LOG.log(Level.WARNING, "PGN import failed", error);
             status.setText("PGN import error: " + error.getMessage());
@@ -288,6 +346,8 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
         board = position;
         sanMoves.clear();
         moves.clear();
+        annotations.clear();
+        leadingComments = List.of();
         currentPly = 0;
         pgnTags = Map.of();
         pgnResult = "*";
@@ -309,6 +369,7 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
             board.unmakeMove();
             sanMoves.removeLast();
             moves.removeLast();
+            annotations.removeLast();
             currentPly--;
         } while (!sanMoves.isEmpty() && board.sideToMove() != humanColor);
         canvas.setBoard(board);
@@ -336,7 +397,7 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
 
     /** Lets the engine play for the side to move (even if that is the human's side). */
     public void engineMove() {
-        if (engine == null || thinking.get() || currentPly != moves.size() || board.status().finished()) {
+        if (readOnly.get() || engine == null || thinking.get() || currentPly != moves.size() || board.status().finished()) {
             return;
         }
         Board snapshot = board.copy();
@@ -391,7 +452,7 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
     }
 
     private void humanMove(int move) {
-        if (thinking.get() || currentPly != moves.size() || !board.isLegal(move)) {
+        if (readOnly.get() || thinking.get() || currentPly != moves.size() || !board.isLegal(move)) {
             return;
         }
         play(move);
@@ -401,6 +462,7 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
         pgnResult = "*";
         sanMoves.add(San.of(board, move));
         moves.add(move);
+        annotations.add(Pgn.Annotation.EMPTY);
         board.makeMove(move);
         currentPly++;
         canvas.setBoard(board);
@@ -435,7 +497,7 @@ public final class ChessBoardPane extends VBox implements AutoCloseable {
             String who = board.sideToMove() == humanColor ? "your move" : "engine's move";
             status.setText(side + " to move (" + who + ")" + (board.inCheck() ? " - check!" : ""));
         }
-        canvas.setInteractive(!reviewing.get() && !thinking.get() && !gameStatus.finished()
+        canvas.setInteractive(!readOnly.get() && !reviewing.get() && !thinking.get() && !gameStatus.finished()
                 && board.sideToMove() == humanColor);
         fen.setText(board.toFen());
         moveList.setText(movesText());

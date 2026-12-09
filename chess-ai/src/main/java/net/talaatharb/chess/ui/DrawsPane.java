@@ -19,6 +19,7 @@ import net.talaatharb.chess.engine.Search;
 import net.talaatharb.chess.engine.SearchConfig;
 import net.talaatharb.chess.engine.SearchResult;
 import net.talaatharb.chess.engine.TranspositionTable;
+import net.talaatharb.chess.engine.MatchRunner;
 
 /** Technique 10: game-history-aware search that knows threefold repetition and the fifty-move rule. */
 final class DrawsPane extends TechniquePane<SearchResult> {
@@ -89,6 +90,13 @@ final class DrawsPane extends TechniquePane<SearchResult> {
         fiftyBar.setProgress(Math.min(1, clock / 100.0));
         fiftyText.setText(String.format("halfmove clock %d / 100, current position seen %d time(s) - %s", clock,
                 position.repetitionCount() + 1, position.status().description()));
+    }
+
+    @Override
+    MatchRunner.Player matchPlayer() {
+        return MatchEngines.search("Draws & repetition", new SearchConfig().iterativeDeepening(true)
+                .depth(depth.getValue()).timeLimitMs(time.getValue()).quiescence(true).historyAware(aware.isSelected())
+                .contempt(contempt.getValue()).exactRootScores(exact.isSelected()), new PstEvaluator(), 16);
     }
 
     @Override

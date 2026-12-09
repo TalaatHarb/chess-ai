@@ -14,6 +14,7 @@ import net.talaatharb.chess.engine.PstEvaluator;
 import net.talaatharb.chess.engine.Search;
 import net.talaatharb.chess.engine.SearchConfig;
 import net.talaatharb.chess.engine.SearchResult;
+import net.talaatharb.chess.engine.MatchRunner;
 
 /** Technique 7: iterative deepening; search depth 1, 2, 3... until the time budget runs out. */
 final class IterativePane extends TechniquePane<SearchResult> {
@@ -40,6 +41,13 @@ final class IterativePane extends TechniquePane<SearchResult> {
         chart.getData().addAll(List.of(nodeSeries, timeSeries));
         build(Ui.controls(Ui.labeled("Max depth", maxDepth), Ui.labeled("Time budget (ms)", time), bestFirst),
                 table, chart);
+    }
+
+    @Override
+    MatchRunner.Player matchPlayer() {
+        return MatchEngines.search("Iterative deepening", new SearchConfig().iterativeDeepening(true)
+                .depth(maxDepth.getValue()).timeLimitMs(time.getValue()).hashMoveFirst(bestFirst.isSelected()),
+                new PstEvaluator(), 0);
     }
 
     @Override

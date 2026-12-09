@@ -12,6 +12,10 @@ import javafx.scene.control.TabPane;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
+import javafx.scene.Scene;
+import javafx.stage.Stage;
 import javafx.scene.text.Font;
 import javafx.scene.text.FontWeight;
 
@@ -21,12 +25,18 @@ public final class MainView extends BorderPane implements AutoCloseable {
     private static final double TAB_THICKNESS = 46;
     private final TabPane tabs = new TabPane();
     private final List<TechniquePane<?>> panes = new ArrayList<>();
+    private final List<String> names = new ArrayList<>();
+    private MatchPane matches;
+    private Stage matchWindow;
 
     public MainView() {
         Label title = new Label("CHESS AI EXPLORER  /  From random moves to neural networks");
         title.setFont(Font.font("System", FontWeight.BOLD, 18));
         title.setPadding(new Insets(14, 22, 14, 22));
-        setTop(title);
+        HBox header = new HBox(12, title, Ui.button("open-matches", "Engine matches", this::openMatches));
+        header.setAlignment(Pos.CENTER_LEFT);
+        HBox.setHgrow(title, Priority.ALWAYS);
+        setTop(header);
         tabs.setId("technique-tabs");
         tabs.setSide(Side.LEFT);
         tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
@@ -82,6 +92,25 @@ public final class MainView extends BorderPane implements AutoCloseable {
         tab.setContent(pane);
         tabs.getTabs().add(tab);
         panes.add(pane);
+        names.add(name);
+    }
+
+    MatchPane matches() {
+        if (matches == null) matches = new MatchPane(List.copyOf(panes), List.copyOf(names));
+        return matches;
+    }
+
+    private void openMatches() {
+        if (matchWindow == null) {
+            matchWindow = new Stage();
+            matchWindow.initOwner(getScene().getWindow());
+            matchWindow.setTitle("Chess AI Explorer - Engine matches");
+            matchWindow.setScene(new Scene(matches(), 1400, 900));
+            matchWindow.setMaximized(true);
+            matchWindow.setOnHidden(event -> matches.cancel());
+        }
+        matchWindow.show();
+        matchWindow.toFront();
     }
 
     public TabPane tabs() {
@@ -94,6 +123,8 @@ public final class MainView extends BorderPane implements AutoCloseable {
 
     @Override
     public void close() {
+        if (matches != null) matches.close();
+        if (matchWindow != null) matchWindow.close();
         panes.forEach(TechniquePane::close);
     }
 }

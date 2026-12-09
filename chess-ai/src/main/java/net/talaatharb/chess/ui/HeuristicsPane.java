@@ -20,6 +20,7 @@ import net.talaatharb.chess.engine.PstEvaluator;
 import net.talaatharb.chess.engine.Search;
 import net.talaatharb.chess.engine.SearchConfig;
 import net.talaatharb.chess.engine.SearchResult;
+import net.talaatharb.chess.engine.MatchRunner;
 
 /** Learned quiet-move ordering, compared against the same MVV-LVA alpha-beta search. */
 final class HeuristicsPane extends TechniquePane<HeuristicsPane.Result> {
@@ -78,6 +79,14 @@ final class HeuristicsPane extends TechniquePane<HeuristicsPane.Result> {
         SearchConfig config = new SearchConfig().depth(depth).iterativeDeepening(iterative)
                 .killerMoves(mode.killers).historyHeuristic(mode.history);
         return new Search(config, new PstEvaluator(), null).run(position, stop, null);
+    }
+
+    @Override
+    MatchRunner.Player matchPlayer() {
+        Mode selected = mode.getValue();
+        return MatchEngines.search("Killer moves & history", new SearchConfig().depth(depth.getValue())
+                .iterativeDeepening(iterative.isSelected()).killerMoves(selected.killers)
+                .historyHeuristic(selected.history), new PstEvaluator(), 0);
     }
 
     @Override

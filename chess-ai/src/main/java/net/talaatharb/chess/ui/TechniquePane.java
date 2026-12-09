@@ -20,6 +20,7 @@ import javafx.scene.paint.Color;
 import net.talaatharb.chess.core.Board;
 import net.talaatharb.chess.core.Move;
 import net.talaatharb.chess.engine.SearchResult;
+import net.talaatharb.chess.engine.MatchRunner;
 
 /**
  * Base layout for every technique: the playable board on the left and the engine's configuration and
@@ -63,6 +64,9 @@ abstract class TechniquePane<R> extends SplitPane implements AutoCloseable {
     ChessBoardPane board() {
         return board;
     }
+
+    /** Called on the FX thread; the returned player owns immutable settings and per-game engine state. */
+    abstract MatchRunner.Player matchPlayer();
 
     /** Adds the configuration controls, the Analyze row and the visualisations. */
     protected final void build(Node configuration, Node... visuals) {

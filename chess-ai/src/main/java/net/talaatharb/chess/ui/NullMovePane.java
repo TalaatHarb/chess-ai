@@ -17,6 +17,7 @@ import net.talaatharb.chess.engine.PstEvaluator;
 import net.talaatharb.chess.engine.Search;
 import net.talaatharb.chess.engine.SearchConfig;
 import net.talaatharb.chess.engine.SearchResult;
+import net.talaatharb.chess.engine.MatchRunner;
 
 /** Compares selective null-move pruning with a non-selective alpha-beta search. */
 final class NullMovePane extends TechniquePane<NullMovePane.Result> {
@@ -52,6 +53,13 @@ final class NullMovePane extends TechniquePane<NullMovePane.Result> {
         SearchConfig config = new SearchConfig().depth(depth).iterativeDeepening(true)
                 .principalVariationSearch(true).historyAware(true).nullMovePruning(enabled).treePlies(3);
         return new Search(config, new PstEvaluator(), null).run(position, stop, null);
+    }
+
+    @Override
+    MatchRunner.Player matchPlayer() {
+        return MatchEngines.search("Null-move pruning", new SearchConfig().depth(depth.getValue())
+                .iterativeDeepening(true).principalVariationSearch(true).historyAware(true)
+                .nullMovePruning(enabled.isSelected()), new PstEvaluator(), 0);
     }
 
     @Override

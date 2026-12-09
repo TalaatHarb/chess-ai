@@ -14,6 +14,7 @@ import net.talaatharb.chess.engine.PstEvaluator;
 import net.talaatharb.chess.engine.Search;
 import net.talaatharb.chess.engine.SearchConfig;
 import net.talaatharb.chess.engine.SearchResult;
+import net.talaatharb.chess.engine.MatchRunner;
 
 final class RefinementsPane extends TechniquePane<RefinementsPane.Result> {
     record Result(SearchResult selected, SearchResult baseline) {}
@@ -42,6 +43,14 @@ final class RefinementsPane extends TechniquePane<RefinementsPane.Result> {
                         Ui.button("refinements-mate-position", "Mate in one",
                                 () -> board.loadFen("6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1")))),
                 comparison, Ui.section("First three plies: reduced moves and futility skips"), tree, scores);
+    }
+
+    @Override
+    MatchRunner.Player matchPlayer() {
+        return MatchEngines.search("LMR, futility & extensions", new SearchConfig().depth(depth.getValue())
+                .iterativeDeepening(true).principalVariationSearch(true).lateMoveReductions(lmr.isSelected())
+                .futilityPruning(futility.isSelected()).checkExtensions(checks.isSelected())
+                .mateDistancePruning(mate.isSelected()), new PstEvaluator(), 0);
     }
 
     @Override
