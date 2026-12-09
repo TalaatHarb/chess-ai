@@ -1,0 +1,3 @@
+#technique-tabs > .tab-header-area > .headers-region > .tab > .tab-container > .tab-label {
+    -fx-content-display: graphic-only;
+}

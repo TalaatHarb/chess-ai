@@ -38,6 +38,7 @@ public final class MainView extends BorderPane implements AutoCloseable {
         HBox.setHgrow(title, Priority.ALWAYS);
         setTop(header);
         tabs.setId("technique-tabs");
+        tabs.getStylesheets().add(MainView.class.getResource("tabs.css").toExternalForm());
         tabs.setSide(Side.LEFT);
         tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
         tabs.setRotateGraphic(true);
@@ -87,6 +88,7 @@ public final class MainView extends BorderPane implements AutoCloseable {
         StackPane graphic = new StackPane(new Group(text));
         graphic.setPrefSize(TAB_THICKNESS - 8, TAB_LENGTH - 20);
         Tab tab = new Tab();
+        tab.setText(number + ". " + name);
         tab.setId("tab-" + pane.prefix());
         tab.setGraphic(graphic);
         tab.setContent(pane);

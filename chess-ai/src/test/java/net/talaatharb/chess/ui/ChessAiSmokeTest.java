@@ -26,6 +26,11 @@ import javafx.scene.control.TreeView;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Spinner;
 import javafx.scene.control.TextField;
+import javafx.scene.control.ContextMenu;
+import javafx.scene.control.ContentDisplay;
+import javafx.scene.control.RadioMenuItem;
+import javafx.scene.input.MouseButton;
+import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
@@ -65,6 +70,7 @@ class ChessAiSmokeTest {
                 assertEquals(PREFIXES.length, view.get().tabs().getTabs().size());
                 return null;
             });
+            tabOverflow(view.get());
             for (int i = 0; i < PREFIXES.length; i++) {
                 int index = i;
                 String prefix = PREFIXES[i];
@@ -152,6 +158,40 @@ class ChessAiSmokeTest {
         }
         Path folder = Files.createDirectories(Path.of(directory));
         ImageIO.write(buffered, "png", folder.resolve(name).toFile());
+    }
+
+    private static void tabOverflow(MainView view) throws Exception {
+        fx(() -> {
+            view.applyCss();
+            view.layout();
+            Node button = view.tabs().lookup(".tab-down-button");
+            assertNotNull(button, "Overflow selector must exist");
+            button.fireEvent(new MouseEvent(MouseEvent.MOUSE_CLICKED, 0, 0, 0, 0, MouseButton.PRIMARY, 1,
+                    false, false, false, false, false, false, false, false, false, true, null));
+            return null;
+        });
+        fx(() -> {
+            ContextMenu menu = Window.getWindows().stream().filter(window -> window instanceof ContextMenu
+                    && window.isShowing()).map(ContextMenu.class::cast).findFirst().orElseThrow();
+            try {
+                assertEquals(PREFIXES.length, menu.getItems().size());
+                for (int i = 0; i < menu.getItems().size(); i++) {
+                    assertFalse(menu.getItems().get(i).getText().isBlank());
+                    assertEquals(view.tabs().getTabs().get(i).getText(), menu.getItems().get(i).getText());
+                }
+                assertTrue(((RadioMenuItem) menu.getItems().getFirst()).isSelected());
+                menu.getItems().getLast().fire();
+                assertEquals(PREFIXES.length - 1, view.tabs().getSelectionModel().getSelectedIndex());
+                for (Node node : view.tabs().lookupAll(".tab-label")) {
+                    assertEquals(ContentDisplay.GRAPHIC_ONLY, ((Label) node).getContentDisplay(),
+                            "Header must not duplicate the custom graphic text");
+                }
+            } finally {
+                menu.hide();
+                view.tabs().getSelectionModel().selectFirst();
+            }
+            return null;
+        });
     }
 
     private static void playAgainstEngine(MainView view) throws Exception {
