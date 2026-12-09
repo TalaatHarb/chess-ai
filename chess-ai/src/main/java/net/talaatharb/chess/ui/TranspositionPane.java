@@ -40,7 +40,7 @@ final class TranspositionPane extends TechniquePane<TranspositionPane.Result> {
     private volatile TranspositionTable table = new TranspositionTable(16);
 
     TranspositionPane() {
-        super("tt", "11. Transposition table & Zobrist hashing",
+        super("tt", "12. Transposition table & Zobrist hashing",
                 "Different move orders reach the same position. A Zobrist key - the XOR of one random 64-bit "
                         + "number per (piece, square), side to move, castling rights and en-passant file - is "
                         + "updated incrementally with each move. The table caches (key, best move, score, depth, "

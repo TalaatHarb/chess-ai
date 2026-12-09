@@ -47,6 +47,7 @@ public final class SearchConfig {
     private boolean historyHeuristic;
     private boolean principalVariationSearch;
     private boolean aspirationWindows;
+    private boolean nullMovePruning;
     private int aspirationWindow = 25;
 
     public Algorithm algorithm() {
@@ -195,6 +196,16 @@ public final class SearchConfig {
     /** Initial half-width in centipawns around the preceding completed iteration's score. */
     public int aspirationWindow() {
         return aspirationWindow;
+    }
+
+    /** Enables selective null-move pruning; unlike alpha-beta it may mis-evaluate zugzwang. */
+    public boolean nullMovePruning() {
+        return nullMovePruning;
+    }
+
+    public SearchConfig nullMovePruning(boolean value) {
+        nullMovePruning = value;
+        return this;
     }
 
     public SearchConfig aspirationWindow(int value) {

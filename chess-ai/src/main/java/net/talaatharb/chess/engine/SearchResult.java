@@ -19,7 +19,7 @@ public final class SearchResult {
 
     /** Recorded node of the first plies of the tree; {@code whiteScore} is from white's view. */
     public static final class TreeNode {
-        public enum Kind { SEARCHED, PRUNED, TT_CUTOFF, DRAW }
+        public enum Kind { SEARCHED, PRUNED, TT_CUTOFF, NULL_CUTOFF, DRAW }
 
         public final String san;
         public final List<TreeNode> children = new ArrayList<>();
@@ -57,6 +57,9 @@ public final class SearchResult {
     public long pvsResearches;
     public long aspirationFailLows;
     public long aspirationFailHighs;
+    public long nullMoveAttempts;
+    public long nullMoveCutoffs;
+    public long nullMoveNodes;
     public long repetitionDraws;
     public long fiftyMoveDraws;
     public long timeMs;

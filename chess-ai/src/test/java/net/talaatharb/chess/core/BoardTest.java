@@ -31,6 +31,21 @@ class BoardTest {
     }
 
     @Test
+    void syntheticNullPositionPreservesOriginalAndExpiresEnPassant() {
+        Board original = Board.fromFen("r3k2r/8/8/3pP3/8/8/8/R3K2R w KQkq d6 3 12");
+        long key = original.key();
+        Board passed = original.nullMovePosition();
+        assertEquals("r3k2r/8/8/3pP3/8/8/8/R3K2R b KQkq - 3 12", passed.toFen());
+        assertEquals(Zobrist.compute(passed), passed.key());
+        assertNotEquals(key, passed.key());
+        assertEquals(0, passed.changeCount());
+        assertEquals("r3k2r/8/8/3pP3/8/8/8/R3K2R w KQkq d6 3 12", original.toFen());
+        assertEquals(key, original.key());
+        Board checked = Board.fromFen("4k3/8/8/8/8/8/4r3/4K3 w - - 0 1");
+        assertThrows(IllegalStateException.class, checked::nullMovePosition);
+    }
+
+    @Test
     void incrementalZobristMatchesRecomputationAndUnmakeRestores() {
         SplittableRandom random = new SplittableRandom(7);
         for (int game = 0; game < 20; game++) {

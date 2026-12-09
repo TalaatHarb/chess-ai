@@ -77,6 +77,23 @@ class EvaluationTest {
     }
 
     @Test
+    void nnueAccumulatorSurvivesSyntheticPassAndFurtherMoves() {
+        Board board = Board.startPosition();
+        NnueEvaluator evaluator = new NnueEvaluator(new NnueNetwork(16, 5));
+        evaluator.reset(board);
+        Board passed = board.nullMovePosition();
+        evaluator.afterMake(passed);
+        assertEquals(evaluator.fullEvaluation(passed), evaluator.evaluate(passed), 2);
+        passed.makeMove(passed.parseUci("e7e5"));
+        evaluator.afterMake(passed);
+        assertEquals(evaluator.fullEvaluation(passed), evaluator.evaluate(passed), 2);
+        passed.unmakeMove();
+        evaluator.afterUnmake();
+        evaluator.afterUnmake();
+        assertEquals(evaluator.fullEvaluation(board), evaluator.evaluate(board), 2);
+    }
+
+    @Test
     void nnueTrainingLearnsFromTheTeacher() {
         NnueTrainer.Result result = NnueTrainer.train(new NnueTrainer.Config(16, 1500, 4, 0.6, 3),
                 new TaperedEvaluator(), () -> false, null);

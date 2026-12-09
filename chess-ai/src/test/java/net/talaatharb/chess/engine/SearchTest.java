@@ -173,6 +173,57 @@ class SearchTest {
     }
 
     @Test
+    void nullMovePruningIsOptInAndPrunesWithoutMutatingThePosition() {
+        Board board = Board.fromFen(MIDDLEGAME);
+        String fen = board.toFen();
+        SearchConfig base = new SearchConfig().depth(5).iterativeDeepening(true).principalVariationSearch(true);
+        SearchResult plain = new Search(base, new PstEvaluator(), null).run(board);
+        SearchResult pruned = new Search(base.nullMovePruning(true), new PstEvaluator(), null).run(board);
+        assertEquals(0, plain.nullMoveAttempts);
+        assertTrue(pruned.nullMoveAttempts > 0);
+        assertTrue(pruned.nullMoveCutoffs > 0);
+        assertTrue(pruned.nullMoveNodes > 0);
+        assertTrue(pruned.nodes < plain.nodes, () -> pruned.nodes + " vs " + plain.nodes);
+        assertEquals(plain.score, pruned.score);
+        assertTrue(board.isLegal(pruned.bestMove));
+        assertEquals(fen, board.toFen());
+    }
+
+    @Test
+    void nullMoveAvoidsPawnEndgamesAndNearFiftyMoveRule() {
+        String pawnEndgame = "8/8/8/8/2k5/2p5/2K5/8 w - - 0 1";
+        SearchResult pawns = search(pawnEndgame, new SearchConfig().depth(5).nullMovePruning(true),
+                new PstEvaluator(), null);
+        assertEquals(0, pawns.nullMoveAttempts);
+        assertEquals(search(pawnEndgame, new SearchConfig().depth(5), new PstEvaluator(), null).score, pawns.score);
+        String fifty = "7k/8/8/8/8/8/8/2Q3K1 w - - 98 80";
+        SearchResult clock = search(fifty, new SearchConfig().depth(4).historyAware(true).nullMovePruning(true),
+                new MaterialEvaluator(), new TranspositionTable(12));
+        assertEquals(0, clock.nullMoveAttempts);
+        assertEquals(search(fifty, new SearchConfig().depth(4).historyAware(true),
+                new MaterialEvaluator(), new TranspositionTable(12)).score, clock.score);
+    }
+
+    @Test
+    void nullMoveWorksWithTranspositionsQuiescenceAndIncrementalNnue() {
+        Board position = Board.fromFen("4k2r/pp6/8/8/8/8/PP6/R3K3 w Qk - 0 1");
+        long key = position.key();
+        SearchConfig config = new SearchConfig().depth(5).iterativeDeepening(true)
+                .principalVariationSearch(true).quiescence(true).historyAware(true).nullMovePruning(true);
+        NnueEvaluator evaluator = new NnueEvaluator(new NnueNetwork(16, 5));
+        SearchResult result = new Search(config, evaluator, new TranspositionTable(16)).run(position);
+        assertTrue(result.nullMoveAttempts > 0);
+        assertTrue(position.isLegal(result.bestMove));
+        assertEquals(evaluator.fullEvaluation(position), evaluator.evaluate(position), 2);
+        assertEquals(key, position.key());
+        Board replay = position.copy();
+        for (int move : result.pv) {
+            assertTrue(replay.isLegal(move), Move.toUci(move));
+            replay.makeMove(move);
+        }
+    }
+
+    @Test
     void pvsAndAspirationPreserveAlphaBetaScoresAndLegalPrincipalVariations() {
         for (String fen : new String[] {MIDDLEGAME, Board.fromFen(MIDDLEGAME).mirrored().toFen()}) {
             SearchResult baseline = search(fen, new SearchConfig().depth(4).iterativeDeepening(true)

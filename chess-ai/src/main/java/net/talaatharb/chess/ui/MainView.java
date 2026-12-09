@@ -45,6 +45,7 @@ public final class MainView extends BorderPane implements AutoCloseable {
         add("Moderate", "Quiescence search", new QuiescencePane());
         add("Hard", "Killer moves & history", new HeuristicsPane());
         add("Hard", "PVS & aspiration windows", new PvsPane());
+        add("Hard", "Null-move pruning", new NullMovePane());
         add("Hard", "Transposition table", new TranspositionPane());
         add("Hard", "Draws & repetition", new DrawsPane());
         add("Hard", "Tapered evaluation", new TaperedPane());

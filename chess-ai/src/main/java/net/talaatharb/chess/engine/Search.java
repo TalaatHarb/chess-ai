@@ -48,6 +48,10 @@ public final class Search {
     private long pvsResearches;
     private long aspirationFailLows;
     private long aspirationFailHighs;
+    private long nullMoveAttempts;
+    private long nullMoveCutoffs;
+    private long nullMoveNodes;
+    private boolean inNullSearch;
     private final List<SearchResult.WindowAttempt> windows = new ArrayList<>();
     private long repetitionDraws;
     private long fiftyMoveDraws;
@@ -137,6 +141,9 @@ public final class Search {
         result.pvsResearches = pvsResearches;
         result.aspirationFailLows = aspirationFailLows;
         result.aspirationFailHighs = aspirationFailHighs;
+        result.nullMoveAttempts = nullMoveAttempts;
+        result.nullMoveCutoffs = nullMoveCutoffs;
+        result.nullMoveNodes = nullMoveNodes;
         result.windows = List.copyOf(windows);
         result.killers = quietOrdering.killerSnapshot();
         result.history = quietOrdering.historySnapshot();
@@ -376,7 +383,7 @@ public final class Search {
     private int alphaBeta(int depth, int alpha, int beta, int ply, SearchResult.TreeNode node) {
         pvLength[ply] = ply;
         selectiveDepth = Math.max(selectiveDepth, ply);
-        if (config.historyAware()) {
+        if (config.historyAware() && !inNullSearch) {
             int draw = drawCheck(ply);
             if (draw != NO_DRAW) {
                 nodes++;
@@ -393,7 +400,7 @@ public final class Search {
             return evaluator.evaluate(board);
         }
         int hashMove = 0;
-        if (tt != null) {
+        if (tt != null && !inNullSearch) {
             int slot = tt.probe(board.key());
             if (slot >= 0) {
                 hashMove = tt.move(slot);
@@ -417,6 +424,29 @@ public final class Search {
                         }
                     }
                 }
+            }
+        }
+        if (canTryNullMove(depth, alpha, beta, ply)) {
+            Board original = board;
+            board = original.nullMovePosition();
+            evaluator.afterMake(board);
+            inNullSearch = true;
+            nullMoveAttempts++;
+            long before = nodes;
+            int nullScore;
+            try {
+                nullScore = -alphaBeta(depth - 3, -beta, -beta + 1, ply + 1, null);
+            } finally {
+                inNullSearch = false;
+                board = original;
+                evaluator.afterUnmake();
+            }
+            nullMoveNodes += nodes - before;
+            if (aborted) return 0;
+            if (nullScore >= beta) {
+                nullMoveCutoffs++;
+                if (node != null) node.kind = SearchResult.TreeNode.Kind.NULL_CUTOFF;
+                return beta;
             }
         }
         MoveList moves = lists[ply];
@@ -485,12 +515,34 @@ public final class Search {
             return board.inCheck() ? -(MATE - ply) : drawScore(ply);
         }
         if (bestChild != null) bestChild.best = true;
-        if (tt != null) {
+        if (tt != null && !inNullSearch) {
             int bound = best <= originalAlpha ? TranspositionTable.UPPER
                     : best >= beta ? TranspositionTable.LOWER : TranspositionTable.EXACT;
             tt.store(board.key(), bound == TranspositionTable.UPPER ? 0 : bestMove, toTt(best, ply), depth, bound);
         }
         return best;
+    }
+
+    private boolean canTryNullMove(int depth, int alpha, int beta, int ply) {
+        if (!config.nullMovePruning() || inNullSearch || depth < 3 || ply >= MAX_PLY - 1
+                || beta - alpha != 1 || SearchResult.isMate(beta) || board.inCheck()
+                || (config.historyAware() && board.halfmoveClock() + depth >= 100)) {
+            return false;
+        }
+        int nonPawnValue = 0;
+        for (int square = 0; square < 64; square++) {
+            int piece = board.piece(square);
+            if (piece == Piece.EMPTY || Piece.color(piece) != board.sideToMove()) continue;
+            int type = Piece.type(piece);
+            if (type == Piece.KNIGHT || type == Piece.BISHOP) nonPawnValue += 3;
+            else if (type == Piece.ROOK) nonPawnValue += 5;
+            else if (type == Piece.QUEEN) nonPawnValue += 9;
+        }
+        // Avoid pawn-only and single-minor endgames, where zugzwang is particularly common.
+        if (nonPawnValue < 5) return false;
+        leafEvaluations++;
+        if (evaluator.evaluate(board) < beta) return false;
+        return board.legalMoves().size() != 0;
     }
 
     /** Searches captures and promotions (all evasions when in check) until the position is quiet. */

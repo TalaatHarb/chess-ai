@@ -219,6 +219,20 @@ public final class Board {
         return copy;
     }
 
+    /**
+     * Synthetic pass for search only: the opponent moves next, en passant expires, and no pieces
+     * change. The returned position must not be used as a legal game position or for draw history.
+     */
+    public Board nullMovePosition() {
+        if (inCheck()) throw new IllegalStateException("Cannot pass while in check");
+        Board copy = copy();
+        copy.side ^= 1;
+        copy.enPassant = -1;
+        copy.changeCount = 0;
+        copy.key = Zobrist.compute(copy);
+        return copy;
+    }
+
     /** Colour-flipped mirror (ranks reversed, colours swapped); evaluations should be symmetric. */
     public Board mirrored() {
         StringBuilder fen = new StringBuilder(toFen());

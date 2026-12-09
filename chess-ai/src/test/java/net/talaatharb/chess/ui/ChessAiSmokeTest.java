@@ -35,7 +35,7 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 @EnabledIfSystemProperty(named = "javafx.smoke", matches = "true")
 class ChessAiSmokeTest {
     private static final String[] PREFIXES = {"random", "material", "ordering", "pst", "minimax", "alphabeta",
-            "iterative", "quiescence", "heuristics", "pvs", "tt", "draws", "tapered", "nnue"};
+            "iterative", "quiescence", "heuristics", "pvs", "null", "tt", "draws", "tapered", "nnue"};
 
     @Test
     void everyTabAnalyzesAndPlays() throws Exception {
@@ -94,6 +94,7 @@ class ChessAiSmokeTest {
             reviewGame(view.get());
             heuristicOrdering(view.get());
             pvsAndAspiration(view.get());
+            nullMovePruning(view.get());
             drawAwareness(view.get());
             assertNull(uncaught.get(), () -> "Uncaught JavaFX error: " + uncaught.get());
         } finally {
@@ -353,6 +354,41 @@ class ChessAiSmokeTest {
         awaitIdle(view, index, "pvs");
         fx(() -> {
             assertEquals(3, view.panes().get(index).board().sanMoves().size(), "PVS engine must reply to Black");
+            return null;
+        });
+    }
+
+    private static void nullMovePruning(MainView view) throws Exception {
+        int index = List.of(PREFIXES).indexOf("null");
+        fx(() -> {
+            view.tabs().getSelectionModel().select(index);
+            ((Button) content(view, index).lookup("#null-middlegame")).fire();
+            ((Button) content(view, index).lookup("#null-analyze")).fire();
+            return null;
+        });
+        awaitIdle(view, index, "null");
+        fx(() -> {
+            @SuppressWarnings("unchecked")
+            TableView<List<String>> table = (TableView<List<String>>) content(view, index).lookup("#null-comparison");
+            assertEquals(2, table.getItems().size());
+            assertNotEquals("0", table.getItems().getLast().get(4), "Middlegame must probe null moves");
+            assertNotEquals("0", table.getItems().getLast().get(5), "Middlegame must show null cutoffs");
+            saveScreenshot(view.snapshot(null, null), "11-null.png");
+            ((Button) content(view, index).lookup("#null-endgame")).fire();
+            ((Button) content(view, index).lookup("#null-analyze")).fire();
+            return null;
+        });
+        awaitIdle(view, index, "null");
+        fx(() -> {
+            @SuppressWarnings("unchecked")
+            TableView<List<String>> table = (TableView<List<String>>) content(view, index).lookup("#null-comparison");
+            assertEquals("0", table.getItems().getLast().get(4), "Pawn endgames must avoid null moves");
+            ((Button) content(view, index).lookup("#null-new-black")).fire();
+            return null;
+        });
+        awaitIdle(view, index, "null");
+        fx(() -> {
+            assertEquals(1, view.panes().get(index).board().sanMoves().size(), "Null-move engine must play as White");
             return null;
         });
     }

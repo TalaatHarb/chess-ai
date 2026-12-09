@@ -139,6 +139,7 @@ abstract class TechniquePane<R> extends SplitPane implements AutoCloseable {
         switch (node.kind) {
             case PRUNED -> text.append("   [pruned]");
             case TT_CUTOFF -> text.append("   [TT cutoff]");
+            case NULL_CUTOFF -> text.append("   [null-move cutoff]");
             case DRAW -> text.append("   [draw]");
             default -> { }
         }

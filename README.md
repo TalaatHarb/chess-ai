@@ -1,6 +1,6 @@
 # Chess AI Explorer
 
-A JavaFX desktop laboratory for learning how chess engines think. Fourteen vertical
+A JavaFX desktop laboratory for learning how chess engines think. Fifteen vertical
 tabs progress from a random mover to a small NNUE-style neural network. Every tab
 puts a **playable board on the left**: play White or Black against that technique.
 On the right are the engine's **configuration and visualizations of its thinking**.
@@ -19,10 +19,11 @@ chess libraries.
 | 8 | Moderate | Quiescence search | Captures searched past the horizon with stand-pat | Horizon-effect preset, with/without comparison, quiescence nodes |
 | 9 | Hard | Killer moves & history | Two quiet refutations per search ply plus bounded, depth-weighted, side-specific move history | Four-way node/cutoff comparison, learned killer and history tables, middlegame preset |
 | 10 | Hard | PVS & aspiration windows | Scout later moves, re-search improvements, and widen failed root windows around the previous iteration's score | Four-way strategy comparison, scout/re-search counters, fail-low/high window attempts |
-| 11 | Hard | Transposition table | Zobrist hashing, EXACT/LOWER/UPPER bounds, depth-preferred replacement, collision detection | Zobrist key breakdown, hits/cutoffs/collisions, bound pie, fill bar |
-| 12 | Hard | Draws & repetition | Game history plus halfmove clock: threefold repetition and fifty-move rule inside the search, never mixed with cached TT scores | Repetition and fifty-move presets, history table, fifty-move progress, exact root scores |
-| 13 | Hard | Tapered evaluation | Middlegame/endgame blend by phase, with king safety, pawn structure and mobility | Phase bar, MG/EG/tapered term chart, tunable weights |
-| 14 | Hard | Neural network (NNUE) | 768 sparse inputs, incremental accumulator, clipped ReLU; trained by distilling the tapered evaluator on self-play positions | Live training loss, prediction scatter, neuron weight heatmaps, activations |
+| 11 | Hard | Null-move pruning | Selective reduced-depth pass probes at eligible alpha-beta nodes, with guards against common failure cases | Baseline vs pruning nodes and scores, probe/cutoff counts, marked search tree, endgame preset |
+| 12 | Hard | Transposition table | Zobrist hashing, EXACT/LOWER/UPPER bounds, depth-preferred replacement, collision detection | Zobrist key breakdown, hits/cutoffs/collisions, bound pie, fill bar |
+| 13 | Hard | Draws & repetition | Game history plus halfmove clock: threefold repetition and fifty-move rule inside the search, never mixed with cached TT scores | Repetition and fifty-move presets, history table, fifty-move progress, exact root scores |
+| 14 | Hard | Tapered evaluation | Middlegame/endgame blend by phase, with king safety, pawn structure and mobility | Phase bar, MG/EG/tapered term chart, tunable weights |
+| 15 | Hard | Neural network (NNUE) | 768 sparse inputs, incremental accumulator, clipped ReLU; trained by distilling the tapered evaluator on self-play positions | Live training loss, prediction scatter, neuron weight heatmaps, activations |
 
 ## Run
 
@@ -72,6 +73,17 @@ toward the node totals. `SearchConfig.principalVariationSearch` and
 deepening and skips the first depth and mate-score predictions. Exact-root-score
 mode bypasses aspiration and root scouts, while still allowing internal PVS.
 
+The **Null-move pruning** tab compares the same PVS search with the heuristic
+off and on. A synthetic pass switches the side to move and clears en passant;
+it never enters the game record. Probe subtrees do not use the transposition table
+or history-based draws. Probes require a null-window node, sufficient depth,
+static evaluation at least beta, a legal move, and enough non-pawn material;
+they are skipped in check and near the fifty-move boundary. These guards do **not**
+eliminate zugzwang, so null-move pruning is selective: scores and best moves can
+differ from full alpha-beta. Even an unstarred root score is only exact for the
+selective search when enabled. Other tabs remain unchanged; enable it explicitly
+with `SearchConfig.nullMovePruning(true)`.
+
 ## Screenshots
 
 ### Easy
@@ -92,10 +104,11 @@ mode bypasses aspiration and root scouts, while still allowing internal PVS.
 
 ![Killer moves and history](img/09-heuristics.png)
 ![PVS and aspiration windows](img/10-pvs.png)
-![Transposition table](img/11-tt.png)
-![Draws and repetition](img/12-draws.png)
-![Tapered evaluation](img/13-tapered.png)
-![Neural network evaluation](img/14-nnue.png)
+![Null-move pruning](img/11-null.png)
+![Transposition table](img/12-tt.png)
+![Draws and repetition](img/13-draws.png)
+![Tapered evaluation](img/14-tapered.png)
+![Neural network evaluation](img/15-nnue.png)
 
 ## Build and verify
 
@@ -136,6 +149,8 @@ Unit tests cover the rules and engines:
   replacement, bounded side-specific history and fresh per-search tables
 - PVS/aspiration score equivalence, legal principal variations, widening on both
   window bounds, exact-root mode, cancellation, TT/quiescence/draw/mate interactions
+- null-move probe isolation, en-passant and hash handling, low-material and
+  fifty-move safeguards, NNUE accumulators, and measurable pruning
 - transposition tables, repetition and fifty-move draws
 - evaluator symmetry, tapered interpolation, NNUE incremental updates and training
 
@@ -161,7 +176,7 @@ chess-ai/
   src/main/java/net/talaatharb/chess/
     core/                    # Board, moves, legal move generation, FEN/SAN/UCI, Zobrist, draws
     engine/                  # Evaluators, search (minimax..quiescence), TT, tapered eval, NNUE
-    ui/                      # ChessBoardPane (reusable playable board), TechniquePane, 14 tabs
+    ui/                      # ChessBoardPane (reusable playable board), TechniquePane, 15 tabs
     ChessAiLauncher.java
   src/test/java/net/talaatharb/chess/
     core/                    # Perft and rules
@@ -215,6 +230,7 @@ A tag such as `v0.1.0` builds all platforms before publishing a GitHub release;
   depth-weighted quiet-move history, optional flags and four-way visualization
 - [x] Principal variation search and aspiration windows: null-window scouts,
   full re-search on improvement, widening retries and completed-depth preservation
+- [x] Null-move pruning: guarded synthetic-pass probes and comparison visualization
 - [x] Transposition table with Zobrist hashing (pieces, side to move, castling, en
   passant), EXACT/LOWER/UPPER bounds, depth checks, collision detection and mate-score
   ply adjustment
@@ -229,7 +245,7 @@ A tag such as `v0.1.0` builds all platforms before publishing a GitHub release;
 
 **Search**
 
-- [ ] Null-move pruning, late move reductions (LMR) and futility pruning
+- [ ] Late move reductions (LMR) and futility pruning
 - [ ] Static exchange evaluation (SEE) for ordering and quiescence pruning
 - [ ] Check extensions and mate-distance pruning
 - [ ] Lazy SMP multithreaded search
